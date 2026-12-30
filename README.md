@@ -50,8 +50,8 @@
 1. 到本仓库的 **[Releases](https://github.com/wsmswjy/wai-high-speed-divine-words/releases)** 二选一：
    - **便携压缩包** `...-portable.zip`：解压到任意文件夹，内含 Python 运行时、cspf 和预览器；不写系统注册表，不需要另装 Python。
    - **安装包** `...-setup.exe`：双击安装到当前用户目录，创建桌面/开始菜单快捷方式与卸载入口；不需要另装 Python。
-2. 两种包都面向 Windows 10/11 x64，需要本机有 Chrome 或 Edge。没有代码签名证书，Windows 可能提示未知发布者；请只从本仓库 Releases 下载。
-3. 便携版解压后双击 `run_windows.bat`；安装版双击桌面快捷方式 `WaiHighSpeedDivineWords`（窗口标题为「歪的高速神言」）。也可在便携版目录运行：
+2. 两种包都面向 Windows 10/11 x64，需要本机有 Chrome 或 Edge。本项目是个人开源免费工具、没有购买商业代码签名证书。首次运行时若 Windows Defender SmartScreen 弹出「Windows 已保护你的电脑」，可核对 Releases 的 `SHA256SUMS.txt` 后点击「更多信息」→「仍要运行」。请只从本仓库 Releases 下载。
+3. 便携版解压后双击 `run_windows.bat`；安装版无需管理员权限，默认安装到当前用户目录，双击桌面或开始菜单的中文快捷方式「歪的高速神言」。也可在便携版目录运行：
 
    ```powershell
    python csp_preview.py --desktop
@@ -66,7 +66,7 @@
 
 公开源码只包含运行所需的 Python/HTML 和 Rust 上游修改文件；不包含二进制依赖。
 
-1. 从本仓库 Releases 下载 `cspf.exe`（Windows x64）。
+1. 从本仓库 Releases 的便携包中取出 `tools/cspf-0.2.0/cspf-v0.2.1-x86_64-pc-windows-msvc/cspf.exe`（Windows x64）。
 2. 放到：
 
    ```text
@@ -107,6 +107,18 @@ cargo build --release -p cspf
 - `csp-format/src/render.rs`：关键帧图层回退原像素、文件夹变换、摄影机源视口与白边修复、描边/色调效果、低清纹理与特效缓存、透明裁边与快速合成。
 - `csp-format/src/cmt.rs`、`cspf/src/main.rs`：解析兼容、代理帧渲染、分片/状态与诊断选项。
 
+## 重建 Windows 安装程序
+
+`installer/` 包含 Gemini 更新的 C# 安装器源码、`asInvoker` 清单、可选 Inno Setup 6 `.iss` 和构建脚本。它用 Windows 自带 .NET Framework 的 `csc.exe`，不需要额外安装打包工具：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
+  -PortableZip "wai-high-speed-divine-words-v1.1.1-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.1-windows-x64-setup.exe"
+```
+
+构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。
+
 ## 已知限制
 
 - 目前只提供 **Windows x64** 预编译 `cspf`；其它平台需要自行移植/构建。
@@ -124,6 +136,7 @@ work/preview/              HTTP 服务、帧调度与独立界面
 work/cspae/                调用 cspf 的适配层
 patches/                   对上游 csp-format 的源码补丁
 upstream-overrides/        修改后的上游 Rust 文件
+installer/                 Windows 安装器 C# 源码、清单、构建脚本与可选 .iss
 docs/assets/support/       经作者提供并同意公开的打赏码
 SUPPORT.md                 自愿支持作者说明
 ```
