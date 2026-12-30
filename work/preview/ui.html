@@ -123,7 +123,7 @@
     background: radial-gradient(circle at center, #1b1d23 0%, #101114 100%);
     overflow: hidden;
   }
-  .viewport-wrap.pan-ready { cursor: grab; }
+  .viewport-wrap { cursor: grab; }
   .viewport-wrap.panning { cursor: grabbing; }
   canvas#stage {
     max-width: 100%;
@@ -311,6 +311,25 @@
   .support-card figcaption { margin-top: 8px; font-size: 12px; font-weight: 700; }
   .support-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
   .support-foot p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.65; }
+  .support-others {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 0 0 14px;
+  }
+  .support-others a {
+    display: block;
+    padding: 11px 13px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel-2);
+    color: var(--text);
+    text-decoration: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .support-others a:hover { border-color: #8d6b39; background: #2c271e; }
+  .support-others strong { display: block; margin-bottom: 4px; color: #ffd68a; font-size: 12.5px; }
+  .support-others span { display: block; color: var(--muted); font-size: 11px; line-height: 1.55; }
   @media (max-width: 560px) {
     .support-dialog { padding: 20px 16px 16px; }
     .support-grid { grid-template-columns: 1fr; }
@@ -400,7 +419,7 @@
         <button class="btn" id="btnReload" title="强制重新读取 .clip">刷新</button>
       </div>
     </div>
-    <div class="hint">快捷键：轻按空格 播放/暂停 ｜ 按住空格 + 鼠标左键拖动画面 ｜ 鼠标滚轮 缩放 ｜ 双击画面恢复100% ｜ ← → 逐帧 ｜ Home/End 首尾 ｜ 只读源文件</div>
+    <div class="hint">快捷键：空格 播放/暂停 ｜ 鼠标左键拖动画面 ｜ 鼠标滚轮 缩放 ｜ 双击画面恢复100% ｜ ← → 逐帧 ｜ Home/End 首尾 ｜ 只读源文件</div>
   </div>
 </div>
 
@@ -423,6 +442,16 @@
         </a>
         <figcaption>支付宝 · 自愿支持</figcaption>
       </figure>
+    </div>
+    <div class="support-others">
+      <a href="https://github.com/wsmswjy" target="_blank" rel="noopener" title="打开作者的 GitHub 主页">
+        <strong>我的 GitHub · @wsmswjy ↗</strong>
+        <span>更多开源项目与后续更新：github.com/wsmswjy</span>
+      </a>
+      <a href="https://github.com/wsmswjy/waijiang-magic-wheel" target="_blank" rel="noopener" title="查看推荐工具：歪的魔幻轮盘">
+        <strong>推荐工具 · 歪的魔幻轮盘 ↗</strong>
+        <span>和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具</span>
+      </a>
     </div>
     <div class="support-foot">
       <p>点二维码可看原图放大。感谢每一份支持，也感谢每一个 Star、Issue 和反馈。<br/>署名：为什么是歪酱 · DeepSeek 与 Gemini</p>
@@ -467,9 +496,7 @@
     zoom: 1,
     panX: 0,
     panY: 0,
-    spaceHeld: false,
     panning: false,
-    dragMoved: false,
     lastX: 0,
     lastY: 0,
   };
@@ -485,8 +512,7 @@
     view.panX = 0;
     view.panY = 0;
     view.panning = false;
-    view.dragMoved = false;
-    $("viewportWrap").classList.remove("pan-ready", "panning");
+    $("viewportWrap").classList.remove("panning");
     applyViewTransform();
   }
 
@@ -645,7 +671,14 @@
   }
 
   function setPlaying(flag) {
-    state.playing = Boolean(flag) && state.frames.length > 1;
+    const canPlay = state.frames.length > 1;
+    // After a non-looping playback has reached the final frame, pressing
+    // Play starts a fresh pass from the first frame.
+    if (flag && canPlay && !state.loop && state.curIdx >= state.frames.length - 1) {
+      state.curIdx = 0;
+      drawCurrentFrame();
+    }
+    state.playing = Boolean(flag) && canPlay;
     $("btnPlay").textContent = state.playing ? "⏸ 暂停" : "▶ 播放";
     if (state.playing) {
       state.lastRafTime = performance.now();
@@ -944,14 +977,13 @@
   }, { passive: false });
 
   viewport.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || !view.spaceHeld) return;
+    if (e.button !== 0) return;
+    if (e.target && e.target.closest && e.target.closest("button, a, input, select, textarea")) return;
     e.preventDefault();
     view.panning = true;
-    view.dragMoved = false;
     view.lastX = e.clientX;
     view.lastY = e.clientY;
     if (state.playing) setPlaying(false);
-    viewport.classList.remove("pan-ready");
     viewport.classList.add("panning");
   });
 
@@ -961,7 +993,6 @@
     const dy = e.clientY - view.lastY;
     view.lastX = e.clientX;
     view.lastY = e.clientY;
-    if (dx !== 0 || dy !== 0) view.dragMoved = true;
     view.panX += dx;
     view.panY += dy;
     applyViewTransform();
@@ -971,11 +1002,9 @@
     if (e.button !== 0 || !view.panning) return;
     view.panning = false;
     viewport.classList.remove("panning");
-    if (view.spaceHeld) viewport.classList.add("pan-ready");
   });
 
   viewport.addEventListener("dblclick", (e) => {
-    if (view.spaceHeld) return;
     e.preventDefault();
     resetView();
     updateHUD();
@@ -1015,10 +1044,7 @@
     if (e.code === "Space") {
       e.preventDefault();
       if (!e.repeat) {
-        // Space is both tap-to-play and (while held + left drag) pan modifier.
-        // Toggle on keyup unless a drag happened.
-        view.spaceHeld = true;
-        viewport.classList.add("pan-ready");
+        setPlaying(!state.playing);
       }
     } else if (e.key === "ArrowLeft" || e.key === ",") {
       e.preventDefault();
@@ -1039,21 +1065,9 @@
     }
   });
 
-  window.addEventListener("keyup", (e) => {
-    if (e.code !== "Space" || !view.spaceHeld) return;
-    e.preventDefault();
-    view.spaceHeld = false;
-    const wasDrag = view.dragMoved;
-    view.dragMoved = false;
-    view.panning = false;
-    viewport.classList.remove("pan-ready", "panning");
-    if (!wasDrag) setPlaying(!state.playing);
-  });
-
   window.addEventListener("blur", () => {
-    view.spaceHeld = false;
     view.panning = false;
-    viewport.classList.remove("pan-ready", "panning");
+    viewport.classList.remove("panning");
   });
 })();
 </script>

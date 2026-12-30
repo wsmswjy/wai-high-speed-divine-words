@@ -28,9 +28,9 @@
   - `EffectEdge` 描边等已支持的图层效果；
   - 摄影框白边处理（为源视口补齐被摄影机移动露出的边缘）。
 - **性能**：单进程描边代理缓存；桌面服务最多将帧区间分片交给 6 个渲染进程再按顺序合并。
-- **界面**：滚轮以鼠标位置为中心缩放；按住空格 + 左键拖动平移；双击恢复 100%；空格播放/暂停；左右键逐帧；Home/End 首尾；帧号从 1 开始。
+- **界面**：鼠标左键直接拖动画面即可平移（无需按空格）；滚轮以鼠标位置为中心缩放；双击恢复 100%；空格播放/暂停；左右键逐帧；Home/End 首尾；帧号从 1 开始。关闭「循环」时播放到末帧自动暂停，再按播放会从第 1 帧重新开始。
 - **监听保存**：在 CSP 中 Ctrl+S 保存后自动重新读取并刷新。
-- **可选支持作者**：顶栏「♥ 支持作者」才会打开二维码弹窗；不自动弹、不影响播放、不支持也不影响任何功能。
+- **可选支持作者**：顶栏「♥ 支持作者」才会打开弹窗，含微信赞赏码、支付宝收款码、作者的 GitHub 主页与推荐工具「歪的魔幻轮盘」；不自动弹、不影响播放、不支持也不影响任何功能。
 
 ## 本机实测
 
@@ -113,8 +113,8 @@ cargo build --release -p cspf
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
-  -PortableZip "wai-high-speed-divine-words-v1.1.1-windows-x64-portable.zip" `
-  -OutputExe "wai-high-speed-divine-words-v1.1.1-windows-x64-setup.exe"
+  -PortableZip "wai-high-speed-divine-words-v1.1.2-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.2-windows-x64-setup.exe"
 ```
 
 构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。
@@ -166,5 +166,10 @@ SUPPORT.md                 自愿支持作者说明
 </p>
 
 也可以在预览器顶栏点击「♥ 支持作者」放大查看；详见 [SUPPORT.md](SUPPORT.md)。
+
+### 我的其他作品
+
+- **GitHub 主页**：<https://github.com/wsmswjy> —— 更多开源项目与后续更新。
+- **推荐工具：歪的魔幻轮盘**：<https://github.com/wsmswjy/waijiang-magic-wheel> —— 和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具。
 
 感谢每一份支持，也感谢每一个 Star、Issue 和反馈。
