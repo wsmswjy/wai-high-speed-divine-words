@@ -90,6 +90,36 @@ def _parse_timelines(anim_data: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
+CLARITY_MODES = ("auto", "clear", "high")
+CLARITY_LABELS = {
+    "auto": "自动流畅",
+    "clear": "清晰",
+    "high": "高清",
+}
+_CLARITY_ALIASES = {
+    "auto": "auto",
+    "fast": "auto",
+    "default": "auto",
+    "clear": "clear",
+    "standard": "clear",
+    "medium": "clear",
+    "high": "high",
+    "hd": "high",
+    "original": "high",
+}
+
+
+def normalize_clarity(value: str | None) -> str:
+    """Validate and normalize a user-supplied clarity preset name."""
+    if value is None or str(value).strip() == "":
+        return "auto"
+    key = str(value).strip().lower()
+    mapped = _CLARITY_ALIASES.get(key)
+    if mapped is None:
+        raise ValueError(f"不支持的清晰度档位：{value}（可选：auto / clear / high）")
+    return mapped
+
+
 def _auto_render_scale(canvas: dict[str, Any]) -> float | None:
     """Keep large canvases within a safe software-render budget on this machine.
 
@@ -108,6 +138,93 @@ def _auto_render_scale(canvas: dict[str, Any]) -> float | None:
     if longest > 512.0:
         return 0.25
     return None
+
+
+def resolve_render_clarity(
+    canvas: dict[str, Any],
+    clarity: str = "auto",
+) -> tuple[float | None, int, bool, str]:
+    """Resolve (render_scale, max_workers, capped, hint) for a canvas and clarity preset.
+
+    - ``auto`` preserves the exact v1.1.3 power-of-two proxy and worker budget.
+    - ``clear`` steps up one power-of-two level (2x linear / 4x pixels) with a
+      moderate worker cap (<=4) to keep peak RAM predictable.
+    - ``high`` steps up two levels, but hard-caps giant (>=4096px) canvases at
+      0.5 (1/2) with <=2 workers so users cannot accidentally OOM at native 1.0.
+      Medium canvases (513..4095px) can use native 1.0 (single-worker exact path).
+    """
+    mode = normalize_clarity(clarity)
+    try:
+        longest = max(float(canvas.get("width") or 0), float(canvas.get("height") or 0))
+    except (TypeError, ValueError):
+        longest = 0.0
+
+    if mode == "auto":
+        scale = _auto_render_scale(canvas)
+        max_w = 1 if scale is None else MAX_RENDER_WORKERS
+        return scale, max_w, False, ""
+
+    if longest >= 4096.0:
+        if mode == "clear":
+            return 0.25, 4, False, "已切换为「清晰 (1/4)」：耗时与内存占用高于自动流畅"
+        # Hard safety cap for giant canvases (>=4096px): never allow native 1.0
+        return (
+            0.5,
+            2,
+            True,
+            "超大画布安全保护：高清档已限制为 1/2 清晰度（并发上限 2），避免内存溢出",
+        )
+
+    if longest > 512.0:
+        if mode == "clear":
+            return 0.5, 4, False, "已切换为「清晰 (1/2)」：耗时与内存占用高于自动流畅"
+        # Native 1.0 exact render on medium canvases (<4096px), single worker
+        return None, 1, False, "已切换为「高清 (原画 1.0)」：单进程精确渲染，耗时与内存占用较高"
+
+    # Tiny canvases (<=512px) or unknown dimensions stay native
+    return None, 1, False, ""
+
+
+def _clarity_hint_code(canvas: dict[str, Any], clarity: str) -> str:
+    """Return a stable machine-readable hint code for frontend i18n."""
+    mode = normalize_clarity(clarity)
+    if mode == "auto":
+        return ""
+    try:
+        longest = max(float(canvas.get("width") or 0), float(canvas.get("height") or 0))
+    except (TypeError, ValueError):
+        longest = 0.0
+    if longest >= 4096.0:
+        return "clear_quarter" if mode == "clear" else "high_capped_half"
+    if longest > 512.0:
+        return "clear_half" if mode == "clear" else "high_native"
+    return ""
+
+
+def _infer_reason_code(reason: str) -> str:
+    """Infer a stable i18n code from common reload reason strings."""
+    r = (reason or "").strip()
+    if not r:
+        return ""
+    if "自动刷新" in r or "Ctrl+S" in r or "保存" in r:
+        return "auto_watch"
+    if "强制刷新" in r:
+        return "manual_reload"
+    if "切换时间轴" in r:
+        return "timeline"
+    if "开启 2D 摄像机" in r:
+        return "camera_on"
+    if "关闭 2D 摄像机" in r:
+        return "camera_off"
+    if "切换区间" in r:
+        return "range"
+    if "切换清晰度" in r:
+        return "clarity"
+    if "启动加载" in r:
+        return "startup"
+    if "打开文件" in r:
+        return "open"
+    return "params"
 
 
 class PreviewManager:
@@ -135,6 +252,11 @@ class PreviewManager:
         self.from_frame: int = 0
         self.to_frame: int = 0
         self.auto_watch: bool = True
+        self.clarity: str = "auto"
+        self.render_scale: float | None = None
+        self.clarity_capped: bool = False
+        self.clarity_hint: str = ""
+        self.clarity_hint_code: str = ""
 
         self.status: str = "idle"  # idle | rendering | ready | error
         self.error_message: str = ""
@@ -225,13 +347,16 @@ class PreviewManager:
         to_frame: int,
         camera: bool,
         render_scale: float | None = None,
+        clarity: str = "auto",
     ) -> str:
         raw = f"{str(clip_path).lower()}|{stat_pair[0]}|{stat_pair[1]}|{timeline_id}|{from_frame}|{to_frame}|{int(camera)}"
         if render_scale is not None:
-            # Include renderer generation and proxy quality so frames from an
-            # older/missing-layer or higher-resolution pipeline are never
-            # served from disk as if they were current.
+            # Include renderer generation and exact proxy scale so frames from
+            # different clarity presets or older pipelines never collide.
             raw += f"|fast-v10|{render_scale:.4f}"
+        elif normalize_clarity(clarity) != "auto":
+            # Native 1.0 requested via explicit clarity preset (e.g. high on <4096px).
+            raw += "|native-v10|1.0000"
         stress_rotation = os.environ.get("CSPF_STRESS_CAMERA_ROTATION", "").strip()
         if stress_rotation:
             # Diagnostic preview mode only: never reuse normal frames when
@@ -247,9 +372,11 @@ class PreviewManager:
         camera: bool | None = None,
         from_frame: int | None = None,
         to_frame: int | None = None,
+        clarity: str | None = None,
         force: bool = False,
         reason: str = "打开文件",
     ) -> dict[str, Any]:
+        req_clarity = normalize_clarity(clarity) if clarity is not None else None
         cleaned = path_str.strip().strip('"').strip("'")
         if not cleaned:
             raise ValueError("请输入或选择一个 .clip 文件路径")
@@ -304,9 +431,27 @@ class PreviewManager:
                 self.camera_enabled = bool(chosen_tl.get("has_camera", True))
             self.from_frame = req_from
             self.to_frame = req_to
+            if req_clarity is not None:
+                self.clarity = req_clarity
             self.last_reload_reason = reason
             self._save_recent_locked(str(self.clip_path))
             self._start_render_locked(force=force)
+            return self.get_status()
+
+    def set_clarity(self, clarity: str, *, reason: str | None = None) -> dict[str, Any]:
+        """Persist clarity preset; rerender immediately if a clip is already open."""
+        norm = normalize_clarity(clarity)
+        with self._lock:
+            self.clarity = norm
+            if self.clip_path is None:
+                _, _, capped, hint = resolve_render_clarity({}, norm)
+                self.render_scale = None
+                self.clarity_capped = capped
+                self.clarity_hint = hint
+                self.clarity_hint_code = ""
+                return self.get_status()
+            self.last_reload_reason = reason or f"切换清晰度：{CLARITY_LABELS[norm]}"
+            self._start_render_locked(force=False)
             return self.get_status()
 
     def rerender(
@@ -316,17 +461,30 @@ class PreviewManager:
         camera: bool | None = None,
         from_frame: int | None = None,
         to_frame: int | None = None,
+        clarity: str | None = None,
         force: bool = False,
         reason: str = "更新预览参数",
     ) -> dict[str, Any]:
+        req_clarity = normalize_clarity(clarity) if clarity is not None else None
         with self._lock:
             if self.clip_path is None:
+                # Allow remembering clarity preference before any clip is opened.
+                if (
+                    req_clarity is not None
+                    and timeline_id is None
+                    and camera is None
+                    and from_frame is None
+                    and to_frame is None
+                    and not force
+                ):
+                    return self.set_clarity(req_clarity, reason=reason)
                 raise ValueError("尚未打开任何 .clip 文件")
             clip_path = self.clip_path
             cur_tl = timeline_id if timeline_id is not None else self.selected_timeline_id
             cur_cam = self.camera_enabled if camera is None else bool(camera)
             cur_from = self.from_frame if from_frame is None else int(from_frame)
             cur_to = self.to_frame if to_frame is None else int(to_frame)
+            cur_clarity = self.clarity if req_clarity is None else req_clarity
 
         # If timeline changed or force reload, re-inspect in case user edited fps/range in CSP
         if force or (timeline_id is not None and timeline_id != self.selected_timeline_id):
@@ -336,6 +494,7 @@ class PreviewManager:
                 camera=cur_cam,
                 from_frame=None if (timeline_id is not None and timeline_id != self.selected_timeline_id) else cur_from,
                 to_frame=None if (timeline_id is not None and timeline_id != self.selected_timeline_id) else cur_to,
+                clarity=cur_clarity,
                 force=force,
                 reason=reason,
             )
@@ -347,6 +506,7 @@ class PreviewManager:
             f_start = tl["start_frame"]
             f_last = tl["last_frame"]
             self.camera_enabled = cur_cam
+            self.clarity = cur_clarity
             self.from_frame = max(f_start, min(f_last, cur_from))
             self.to_frame = max(self.from_frame, min(f_last, cur_to))
             self.last_reload_reason = reason
@@ -372,7 +532,13 @@ class PreviewManager:
         self._job_seq += 1
         job_id = self._job_seq
 
-        render_scale = _auto_render_scale(self.canvas)
+        render_scale, max_workers, capped, hint = resolve_render_clarity(
+            self.canvas, self.clarity
+        )
+        self.render_scale = render_scale
+        self.clarity_capped = capped
+        self.clarity_hint = hint
+        self.clarity_hint_code = _clarity_hint_code(self.canvas, self.clarity)
         key = self._make_cache_key(
             self.clip_path,
             self.clip_stat,
@@ -381,6 +547,7 @@ class PreviewManager:
             self.to_frame,
             self.camera_enabled,
             render_scale,
+            clarity=self.clarity,
         )
         cdir = self.cache_root / key
         expected_total = max(1, self.to_frame - self.from_frame + 1)
@@ -422,7 +589,7 @@ class PreviewManager:
         cam_flag = "yes" if self.camera_enabled else "no"
         worker = threading.Thread(
             target=self._run_cspf_frames,
-            args=(job_id, clip_path, cdir, tl_id, from_f, to_f, cam_flag, render_scale),
+            args=(job_id, clip_path, cdir, tl_id, from_f, to_f, cam_flag, render_scale, max_workers),
             name=f"cspf-render-{job_id}",
             daemon=True,
         )
@@ -438,6 +605,7 @@ class PreviewManager:
         to_f: int,
         cam_flag: str,
         render_scale: float | None = None,
+        max_workers: int = MAX_RENDER_WORKERS,
     ) -> None:
         t0 = time.monotonic()
         procs: list[subprocess.Popen[bytes]] = []
@@ -445,7 +613,8 @@ class PreviewManager:
         try:
             cspf = self.adapters.find_cspf()
             total = to_f - from_f + 1
-            workers = 1 if render_scale is None or total < 4 else min(MAX_RENDER_WORKERS, max(1, total // 4))
+            worker_cap = max(1, min(MAX_RENDER_WORKERS, int(max_workers)))
+            workers = 1 if render_scale is None or total < 4 else min(worker_cap, max(1, total // 4))
             for widx in range(workers):
                 start_off = total * widx // workers
                 end_off = total * (widx + 1) // workers  # exclusive
@@ -618,6 +787,7 @@ class PreviewManager:
                 "error": self.error_message,
                 "revision": self.revision,
                 "reload_reason": self.last_reload_reason,
+                "reload_reason_code": _infer_reason_code(self.last_reload_reason),
                 "clip_path": str(self.clip_path) if self.clip_path else "",
                 "clip_name": self.clip_path.name if self.clip_path else "",
                 "canvas": self.canvas,
@@ -627,6 +797,12 @@ class PreviewManager:
                 "from_frame": self.from_frame,
                 "to_frame": self.to_frame,
                 "auto_watch": self.auto_watch,
+                "clarity": self.clarity,
+                "clarity_label": CLARITY_LABELS.get(self.clarity, "自动流畅"),
+                "render_scale": self.render_scale,
+                "clarity_capped": self.clarity_capped,
+                "clarity_hint": self.clarity_hint,
+                "clarity_hint_code": self.clarity_hint_code,
                 "cache_key": self.cache_key,
                 "rendered_count": rendered_count,
                 "total_frames": self.total_frames,
@@ -947,6 +1123,7 @@ def make_handler(
                         camera=body.get("camera"),
                         from_frame=body.get("from_frame"),
                         to_frame=body.get("to_frame"),
+                        clarity=body.get("clarity"),
                         reason="打开文件",
                     )
                     self._send_json({"ok": True, **st})
@@ -958,8 +1135,17 @@ def make_handler(
                         camera=body.get("camera"),
                         from_frame=body.get("from_frame"),
                         to_frame=body.get("to_frame"),
+                        clarity=body.get("clarity"),
                         force=bool(body.get("force", False)),
                         reason=str(body.get("reason") or "更新预览参数"),
+                    )
+                    self._send_json({"ok": True, **st})
+                    return
+
+                if path == "/api/clarity":
+                    st = manager.set_clarity(
+                        str(body.get("clarity") or "auto"),
+                        reason=body.get("reason"),
                     )
                     self._send_json({"ok": True, **st})
                     return

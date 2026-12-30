@@ -240,6 +240,81 @@
     color: var(--muted);
     font-size: 11.5px;
   }
+  .lang-select {
+    max-width: 102px;
+    padding: 5px 6px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .tutorial-trigger {
+    color: #b7d2ff;
+    border-color: #344a72;
+    background: #1b2436;
+  }
+  .tutorial-trigger:hover { background: #24324c; border-color: #4c8dff; }
+  select.clarity-elevated {
+    border-color: rgba(245, 158, 11, 0.7);
+    color: #fde68a;
+  }
+  .tutorial-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 14px 0 16px;
+  }
+  .tutorial-card {
+    padding: 11px 13px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel-2);
+    line-height: 1.6;
+  }
+  .tutorial-card.wide {
+    grid-column: 1 / -1;
+  }
+  .tutorial-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #dce8ff;
+  }
+  .tutorial-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: rgba(76, 141, 255, 0.22);
+    border: 1px solid rgba(76, 141, 255, 0.55);
+    color: #9ec2ff;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .tutorial-card p {
+    color: var(--muted);
+    font-size: 12px;
+    margin: 0;
+  }
+  .tutorial-card kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid #3c424f;
+    background: #14161a;
+    color: #e8eaef;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11px;
+  }
+  .tutorial-link {
+    color: #9ec2ff;
+    text-decoration: none;
+  }
+  .tutorial-link:hover { text-decoration: underline; }
   .support-trigger {
     color: #ffd68a;
     border-color: #55442a;
@@ -330,9 +405,9 @@
   .support-others a:hover { border-color: #8d6b39; background: #2c271e; }
   .support-others strong { display: block; margin-bottom: 4px; color: #ffd68a; font-size: 12.5px; }
   .support-others span { display: block; color: var(--muted); font-size: 11px; line-height: 1.55; }
-  @media (max-width: 560px) {
+  @media (max-width: 640px) {
     .support-dialog { padding: 20px 16px 16px; }
-    .support-grid { grid-template-columns: 1fr; }
+    .support-grid, .tutorial-grid { grid-template-columns: 1fr; }
     .support-card img { height: 300px; }
   }
 </style>
@@ -342,19 +417,26 @@
   <!-- Top Bar -->
   <div class="topbar">
     <div class="brand">
-      <span class="brand-title">歪的高速神言</span>
-      <span class="brand-credit">为什么是歪酱 · DeepSeek 与 Gemini</span>
+      <span class="brand-title" data-i18n="brandTitle">歪的高速神言</span>
+      <span class="brand-credit" data-i18n="brandCredit">为什么是歪酱 · DeepSeek 与 Gemini</span>
     </div>
-    <button class="btn primary" id="btnPick">打开 .clip</button>
+    <button class="btn primary" id="btnPick" data-i18n="btnPick">打开 .clip</button>
     <div class="path-box">
-      <input class="input" id="pathInput" placeholder="点左侧「打开 .clip」，或直接粘贴 .clip 路径后回车…" />
-      <button class="btn" id="btnLoadPath">加载</button>
+      <input class="input" id="pathInput" data-i18n-placeholder="pathPlaceholder" placeholder="点左侧「打开 .clip」，或直接粘贴 .clip 路径后回车…" />
+      <button class="btn" id="btnLoadPath" data-i18n="btnLoadPath">加载</button>
     </div>
-    <select id="recentSelect" title="最近打开的文件" style="max-width:170px;">
-      <option value="">最近文件…</option>
+    <select id="recentSelect" data-i18n-title="recentTitle" title="最近打开的文件" style="max-width:170px;">
+      <option value="" data-i18n="recentDefault">最近文件…</option>
     </select>
-    <select id="timelineSelect" title="切换时间轴" style="display:none;max-width:160px;"></select>
-    <button class="btn support-trigger" id="btnSupport" title="自愿支持作者，不影响任何功能" aria-haspopup="dialog" aria-controls="supportModal">♥ 支持作者</button>
+    <select id="timelineSelect" data-i18n-title="timelineTitle" title="切换时间轴" style="display:none;max-width:160px;"></select>
+    <select id="langSelect" class="lang-select" data-i18n-title="langTitle" data-i18n-aria="langTitle" title="切换界面语言" aria-label="切换界面语言">
+      <option value="zh-CN" selected>简体中文</option>
+      <option value="ja">日本語</option>
+      <option value="en">English</option>
+      <option value="fr">Français</option>
+    </select>
+    <button class="btn tutorial-trigger" id="btnTutorial" data-i18n="btnTutorial" data-i18n-title="btnTutorialTitle" title="查看使用教程与快捷键说明" aria-haspopup="dialog" aria-controls="tutorialModal" aria-expanded="false">? 使用教程</button>
+    <button class="btn support-trigger" id="btnSupport" data-i18n="btnSupport" data-i18n-title="btnSupportTitle" title="自愿支持作者，不影响任何功能" aria-haspopup="dialog" aria-controls="supportModal" aria-expanded="false">♥ 支持作者</button>
     <div class="status-pill" id="statusPill">就绪</div>
   </div>
 
@@ -362,13 +444,13 @@
   <div class="viewport-wrap" id="viewportWrap">
     <canvas id="stage"></canvas>
     <div class="empty-state" id="emptyState">
-      <h2>打开一个 .clip 文件开始满帧预览</h2>
-      <p>
+      <h2 data-i18n="emptyTitle">打开一个 .clip 文件开始满帧预览</h2>
+      <p data-i18n-html="emptyBody">
         点击左上角 <b>「打开 .clip」</b> 选择你的 CSP 工程。<br/>
         本工具只读不改源文件，会把帧画面缓存到显存中满帧播放；<br/>
         开启「监听保存」后，在 CSP 里按 <b>Ctrl+S</b> 会自动刷新画面。
       </p>
-      <button class="btn primary" id="btnPickCenter">选择 .clip 文件</button>
+      <button class="btn primary" id="btnPickCenter" data-i18n="btnPickCenter">选择 .clip 文件</button>
     </div>
     <div class="hud-badge" id="hudBadge"></div>
     <div class="toast" id="toast"></div>
@@ -385,11 +467,11 @@
     </div>
     <div class="controls-row">
       <div class="ctrl-group">
-        <button class="btn" id="btnPrev" title="上一帧 (← 或 ,)">◀</button>
-        <button class="btn primary" id="btnPlay" title="播放 / 暂停 (空格)" style="min-width:74px;justify-content:center;">▶ 播放</button>
-        <button class="btn" id="btnNext" title="下一帧 (→ 或 .)">▶</button>
-        <button class="btn active" id="btnLoop" title="循环播放">循环</button>
-        <select id="speedSelect" title="播放倍速">
+        <button class="btn" id="btnPrev" data-i18n-title="btnPrevTitle" title="上一帧 (← 或 ,)">◀</button>
+        <button class="btn primary" id="btnPlay" data-i18n-title="btnPlayTitle" title="播放 / 暂停 (空格)" style="min-width:74px;justify-content:center;">▶ 播放</button>
+        <button class="btn" id="btnNext" data-i18n-title="btnNextTitle" title="下一帧 (→ 或 .)">▶</button>
+        <button class="btn active" id="btnLoop" data-i18n="btnLoop" data-i18n-title="btnLoopTitle" title="循环播放">循环</button>
+        <select id="speedSelect" data-i18n-title="speedTitle" title="播放倍速">
           <option value="0.25">0.25x</option>
           <option value="0.5">0.5x</option>
           <option value="1" selected>1.0x</option>
@@ -399,63 +481,107 @@
       </div>
 
       <div class="ctrl-group">
-        <div class="range-inputs" title="只渲染并循环指定区间，长镜头提速神器">
-          区间
+        <div class="range-inputs" data-i18n-title="rangeTitle" title="只渲染并循环指定区间，长镜头提速神器">
+          <span data-i18n="rangeLabel">区间</span>
           <input class="input" type="number" id="inFrame" min="1" value="1" />
           ~
           <input class="input" type="number" id="outFrame" min="1" value="1" />
-          <button class="btn" id="btnApplyRange">应用区间</button>
+          <button class="btn" id="btnApplyRange" data-i18n="btnApplyRange">应用区间</button>
         </div>
       </div>
 
       <div class="ctrl-group">
-        <button class="btn active" id="btnCamera" title="开启/关闭 2D 摄像机运镜">2D 摄像机：开</button>
-        <select id="proxySelect" title="代理分辨率（大图长镜头选 50% 更省显存）">
-          <option value="1" selected>清晰度：原画</option>
-          <option value="0.5">清晰度：50% 代理</option>
+        <button class="btn active" id="btnCamera" data-i18n-title="btnCameraTitle" title="开启/关闭 2D 摄像机运镜">2D 摄像机：开</button>
+        <select id="claritySelect" title="调整后端实际渲染清晰度（默认「自动流畅」速度最快；更高清晰度耗时与内存占用更高）">
+          <option value="auto" data-i18n="clarityOptAuto" selected>清晰度：自动流畅</option>
+          <option value="clear" data-i18n="clarityOptClear">清晰度：清晰 (2×)</option>
+          <option value="high" data-i18n="clarityOptHigh">清晰度：高清 (高耗)</option>
         </select>
-        <button class="btn" id="btnOnion" title="显示前后帧叠影">洋葱皮</button>
-        <button class="btn watch-on" id="btnWatch" title="在 CSP 中按 Ctrl+S 保存后自动刷新">监听保存：开</button>
-        <button class="btn" id="btnReload" title="强制重新读取 .clip">刷新</button>
+        <button class="btn" id="btnOnion" data-i18n="btnOnion" data-i18n-title="btnOnionTitle" title="显示前后帧叠影">洋葱皮</button>
+        <button class="btn watch-on" id="btnWatch" data-i18n-title="btnWatchTitle" title="在 CSP 中按 Ctrl+S 保存后自动刷新">监听保存：开</button>
+        <button class="btn" id="btnReload" data-i18n="btnReload" data-i18n-title="btnReloadTitle" title="强制重新读取 .clip">刷新</button>
       </div>
     </div>
-    <div class="hint">快捷键：空格 播放/暂停 ｜ 鼠标左键拖动画面 ｜ 鼠标滚轮 缩放 ｜ 双击画面恢复100% ｜ ← → 逐帧 ｜ Home/End 首尾 ｜ 只读源文件</div>
+    <div class="hint" data-i18n="shortcutHint">快捷键：空格 播放/暂停 ｜ 鼠标左键拖动画面 ｜ 鼠标滚轮 缩放 ｜ 双击画面恢复100% ｜ ← → 逐帧 ｜ Home/End 首尾 ｜ 只读源文件</div>
+  </div>
+</div>
+
+<!-- Non-blocking in-app tutorial: only shown when the user clicks "? 使用教程". -->
+<div class="support-modal" id="tutorialModal" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle" hidden>
+  <div class="support-dialog">
+    <button class="support-close" id="btnTutorialClose" type="button" data-i18n-aria="tutorialCloseAria" data-i18n-title="modalCloseTitle" aria-label="关闭使用教程窗口" title="关闭">×</button>
+    <h2 id="tutorialTitle" data-i18n="tutorialTitle">歪的高速神言 · 使用教程</h2>
+    <p class="support-lead" data-i18n="tutorialLead">本地只读高速预览 CSP 动画工程，不改写源文件、不上传数据。按下方步骤即可快速上手：</p>
+    <div class="tutorial-grid">
+      <div class="tutorial-card">
+        <div class="tutorial-card-head"><span class="tutorial-num">1</span><span data-i18n="tut1Head">只读打开 .clip 工程</span></div>
+        <p data-i18n-html="tut1Body"></p>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-card-head"><span class="tutorial-num">2</span><span data-i18n="tut2Head">时间轴、区间与 2D 摄像机</span></div>
+        <p data-i18n-html="tut2Body"></p>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-card-head"><span class="tutorial-num">3</span><span data-i18n="tut3Head">播放控制与循环重播</span></div>
+        <p data-i18n-html="tut3Body"></p>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-card-head"><span class="tutorial-num">4</span><span data-i18n="tut4Head">画布平移与缩放</span></div>
+        <p data-i18n-html="tut4Body"></p>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-card-head"><span class="tutorial-num">5</span><span data-i18n="tut5Head">清晰度选择建议</span></div>
+        <p data-i18n-html="tut5Body"></p>
+      </div>
+      <div class="tutorial-card">
+        <div class="tutorial-card-head"><span class="tutorial-num">6</span><span data-i18n="tut6Head">Ctrl+S 自动刷新</span></div>
+        <p data-i18n-html="tut6Body"></p>
+      </div>
+      <div class="tutorial-card wide">
+        <div class="tutorial-card-head"><span class="tutorial-num">7</span><span data-i18n="tut7Head">运行环境、限制与隐私说明</span></div>
+        <p data-i18n-html="tut7Body"></p>
+      </div>
+    </div>
+    <div class="support-foot">
+      <p data-i18n-html="tutorialFoot"></p>
+      <button class="btn primary" id="btnTutorialDismiss" type="button" data-i18n="btnTutorialDismiss">我知道了，继续预览</button>
+    </div>
   </div>
 </div>
 
 <!-- Optional support: only shown when the user asks for it. -->
 <div class="support-modal" id="supportModal" role="dialog" aria-modal="true" aria-labelledby="supportTitle" hidden>
   <div class="support-dialog">
-    <button class="support-close" id="btnSupportClose" type="button" aria-label="关闭支持作者窗口" title="关闭">×</button>
-    <h2 id="supportTitle">支持「歪的高速神言」</h2>
-    <p class="support-lead">如果为您节省了时间，带来了便利，恰好您手头宽裕，可以为贫穷的新人原画师打赏点生活费吗？<br/>金额随意，<b>完全自愿</b>；不支持也完全不影响任何功能。</p>
+    <button class="support-close" id="btnSupportClose" type="button" data-i18n-aria="supportCloseAria" data-i18n-title="modalCloseTitle" aria-label="关闭支持作者窗口" title="关闭">×</button>
+    <h2 id="supportTitle" data-i18n="supportTitle">支持「歪的高速神言」</h2>
+    <p class="support-lead" data-i18n-html="supportLead"></p>
     <div class="support-grid">
       <figure class="support-card">
-        <a href="/support/wechat-reward.png" target="_blank" rel="noopener" title="点击查看微信赞赏码原图">
-          <img src="/support/wechat-reward.png" alt="微信赞赏码 - 歪歪歪" draggable="false" />
+        <a href="/support/wechat-reward.png" target="_blank" rel="noopener noreferrer" data-i18n-title="supportWechatLinkTitle" title="点击查看微信赞赏码原图">
+          <img src="/support/wechat-reward.png" data-i18n-alt="supportWechatAlt" alt="微信赞赏码 - 歪歪歪" draggable="false" />
         </a>
-        <figcaption>微信 · 赞赏码</figcaption>
+        <figcaption data-i18n="supportWechatCaption">微信 · 赞赏码</figcaption>
       </figure>
       <figure class="support-card">
-        <a href="/support/alipay-reward.jpg" target="_blank" rel="noopener" title="点击查看支付宝收款码原图">
-          <img src="/support/alipay-reward.jpg" alt="支付宝自愿支持收款码 - 歪歪歪" draggable="false" />
+        <a href="/support/alipay-reward.jpg" target="_blank" rel="noopener noreferrer" data-i18n-title="supportAlipayLinkTitle" title="点击查看支付宝收款码原图">
+          <img src="/support/alipay-reward.jpg" data-i18n-alt="supportAlipayAlt" alt="支付宝自愿支持收款码 - 歪歪歪" draggable="false" />
         </a>
-        <figcaption>支付宝 · 自愿支持</figcaption>
+        <figcaption data-i18n="supportAlipayCaption">支付宝 · 自愿支持</figcaption>
       </figure>
     </div>
     <div class="support-others">
-      <a href="https://github.com/wsmswjy" target="_blank" rel="noopener noreferrer" title="打开作者的 GitHub 主页">
-        <strong>我的 GitHub · @wsmswjy ↗</strong>
-        <span>更多开源项目与后续更新：github.com/wsmswjy</span>
+      <a href="https://github.com/wsmswjy" target="_blank" rel="noopener noreferrer" data-i18n-title="supportGithubTitle" title="打开作者的 GitHub 主页">
+        <strong data-i18n="supportGithubStrong">我的 GitHub · @wsmswjy ↗</strong>
+        <span data-i18n="supportGithubDesc">更多开源项目与后续更新：github.com/wsmswjy</span>
       </a>
-      <a href="https://github.com/wsmswjy/waijiang-magic-wheel" target="_blank" rel="noopener noreferrer" title="查看推荐工具：歪的魔幻轮盘">
-        <strong>推荐工具 · 歪的魔幻轮盘 ↗</strong>
-        <span>和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具</span>
+      <a href="https://github.com/wsmswjy/waijiang-magic-wheel" target="_blank" rel="noopener noreferrer" data-i18n-title="supportWheelTitle" title="查看推荐工具：歪的魔幻轮盘">
+        <strong data-i18n="supportWheelStrong">推荐工具 · 歪的魔幻轮盘 ↗</strong>
+        <span data-i18n="supportWheelDesc">和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具</span>
       </a>
     </div>
     <div class="support-foot">
-      <p>点二维码可看原图放大。感谢每一份支持，也感谢每一个 Star、Issue 和反馈。<br/>署名：为什么是歪酱 · DeepSeek 与 Gemini</p>
-      <button class="btn" id="btnSupportDismiss" type="button">暂不支持，继续预览</button>
+      <p data-i18n-html="supportFoot"></p>
+      <button class="btn" id="btnSupportDismiss" type="button" data-i18n="btnSupportDismiss">暂不支持，继续预览</button>
     </div>
   </div>
 </div>
@@ -466,7 +592,604 @@
   const canvas = $("stage");
   const ctx = canvas.getContext("2d", { alpha: false });
 
+  const LANG_STORAGE_KEY = "wai_preview_lang";
+  const SUPPORTED_LANGS = ["zh-CN", "ja", "en", "fr"];
+
+  const I18N = {
+    "zh-CN": {
+      pageTitle: "歪的高速神言 · CSP 流畅预览器",
+      brandTitle: "歪的高速神言",
+      brandCredit: "为什么是歪酱 · DeepSeek 与 Gemini",
+      btnPick: "打开 .clip",
+      pathPlaceholder: "点左侧「打开 .clip」，或直接粘贴 .clip 路径后回车…",
+      btnLoadPath: "加载",
+      recentTitle: "最近打开的文件",
+      recentDefault: "最近文件…",
+      timelineTitle: "切换时间轴",
+      langTitle: "切换界面语言",
+      btnTutorial: "? 使用教程",
+      btnTutorialTitle: "查看使用教程与快捷键说明",
+      btnSupport: "♥ 支持作者",
+      btnSupportTitle: "自愿支持作者，不影响任何功能",
+      emptyTitle: "打开一个 .clip 文件开始满帧预览",
+      emptyBody: "点击左上角 <b>「打开 .clip」</b> 选择你的 CSP 工程。<br/>本工具只读不改源文件，会把帧画面缓存到显存中满帧播放；<br/>开启「监听保存」后，在 CSP 里按 <b>Ctrl+S</b> 会自动刷新画面。",
+      btnPickCenter: "选择 .clip 文件",
+      timecodeEmpty: "第 -- / -- 帧 · 00:00.00",
+      timecodeFmt: "第 {disp} / {end} 帧 · {tc}",
+      btnPrevTitle: "上一帧 (← 或 ,)",
+      btnPlayTitle: "播放 / 暂停 (空格)",
+      btnNextTitle: "下一帧 (→ 或 .)",
+      btnPlay: "▶ 播放",
+      btnPause: "⏸ 暂停",
+      btnLoop: "循环",
+      btnLoopTitle: "循环播放",
+      speedTitle: "播放倍速",
+      rangeLabel: "区间",
+      rangeTitle: "只渲染并循环指定区间，长镜头提速神器",
+      btnApplyRange: "应用区间",
+      btnCameraOn: "2D 摄像机：开",
+      btnCameraOff: "2D 摄像机：关",
+      btnCameraTitle: "开启/关闭 2D 摄像机运镜",
+      clarityBaseTip: "调整后端实际渲染清晰度（默认「自动流畅」速度最快；更高清晰度耗时与内存占用更高）",
+      clarityOptAuto: "清晰度：自动流畅",
+      clarityOptClear: "清晰度：清晰 (2×)",
+      clarityOptHigh: "清晰度：高清 (高耗)",
+      clarityNameAuto: "自动流畅",
+      clarityNameClear: "清晰",
+      clarityNameHigh: "高清",
+      clarityDisplayAuto: "自动流畅",
+      clarityDisplayClear: "清晰 (2×)",
+      clarityDisplayHigh: "高清",
+      clarityHint_clear_quarter: "已切换为「清晰 (1/4)」：耗时与内存占用高于自动流畅",
+      clarityHint_clear_half: "已切换为「清晰 (1/2)」：耗时与内存占用高于自动流畅",
+      clarityHint_high_capped_half: "超大画布安全保护：高清档已限制为 1/2 清晰度（并发上限 2），避免内存溢出",
+      clarityHint_high_native: "已切换为「高清 (原画 1.0)」：单进程精确渲染，耗时与内存占用较高",
+      clarityPresetIdle: "已预设清晰度：{label}（打开 .clip 后生效）",
+      btnOnion: "洋葱皮",
+      btnOnionTitle: "显示前后帧叠影",
+      btnWatchOn: "监听保存：开",
+      btnWatchOff: "监听保存：关",
+      btnWatchTitle: "在 CSP 中按 Ctrl+S 保存后自动刷新",
+      btnReload: "刷新",
+      btnReloadTitle: "强制重新读取 .clip",
+      shortcutHint: "快捷键：空格 播放/暂停 ｜ 鼠标左键拖动画面 ｜ 鼠标滚轮 缩放 ｜ 双击画面恢复100% ｜ ← → 逐帧 ｜ Home/End 首尾 ｜ 只读源文件",
+      statusIdle: "就绪",
+      statusPicking: "等待选择文件…",
+      statusRendering: "正在渲染 {done} / {total} 帧（{clarity}）…",
+      statusGpuLoading: "正在载入显存 {done} / {total}",
+      statusReadyWatch: "就绪 · 监听 Ctrl+S",
+      statusReady: "就绪",
+      statusError: "出错",
+      hudCameraOn: "含2D摄像机",
+      hudCameraOff: "无摄像机",
+      hudNativeScale: "原画1.0",
+      hudCapped: " · 安全封顶",
+      hudZoom: "缩放 {pct}%",
+      toastRenderElapsed: "（渲染耗时 {sec}s）",
+      toastCacheHit: "（命中缓存，秒开）",
+      reason_open: "打开文件",
+      reason_startup: "启动加载",
+      reason_auto_watch: "检测到 CSP 保存，已自动刷新",
+      reason_manual_reload: "手动强制刷新",
+      reason_timeline: "切换时间轴",
+      reason_camera_on: "开启 2D 摄像机",
+      reason_camera_off: "关闭 2D 摄像机",
+      reason_range: "切换帧区间",
+      reason_clarity: "切换清晰度：{label}",
+      reason_params: "更新预览参数",
+      errNoClip: "尚未打开任何 .clip 文件",
+      errEmptyPath: "请输入或选择一个 .clip 文件路径",
+      errNoTimeline: "这个 .clip 文件里没有动画时间轴（无法播放预览）",
+      errFileNotFound: "找不到文件：",
+      errDialogFailed: "无法打开系统文件框（可直接粘贴路径）：",
+      errAutoWatchFailed: "自动刷新失败：",
+      errCspfFailed: "cspf 渲染失败",
+      errCspfPartial: "cspf 生成帧数不完整：",
+      errServerError: "服务异常：",
+      modalCloseTitle: "关闭",
+      tutorialCloseAria: "关闭使用教程窗口",
+      tutorialTitle: "歪的高速神言 · 使用教程",
+      tutorialLead: "本地只读高速预览 CSP 动画工程，不改写源文件、不上传数据。按下方步骤即可快速上手：",
+      tut1Head: "只读打开 .clip 工程",
+      tut1Body: "点左上角<b>「打开 .clip」</b>选择文件，或在输入框粘贴路径后回车，也可用「最近文件」快速切换。全程只读源工程，渲染缓存仅写入工具自带的 <code>out/</code> 目录。",
+      tut2Head: "时间轴、区间与 2D 摄像机",
+      tut2Body: "多时间轴工程可在顶栏切换；长镜头可在底部填写<b>区间</b>（如 1~48）只渲染片段提速；可随时开关 2D 摄像机运镜，底部进度条实时显示渲染进度。",
+      tut3Head: "播放控制与循环重播",
+      tut3Body: "按 <kbd>空格</kbd> 播放/暂停，<kbd>←</kbd> <kbd>→</kbd>（或 <kbd>,</kbd> <kbd>.</kbd>）逐帧，<kbd>Home</kbd> / <kbd>End</kbd> 跳首尾，支持 0.25x–2.0x 倍速与洋葱皮。关闭「循环」播到末帧会自动停住，再按播放或空格从第 1 帧重播。",
+      tut4Head: "画布平移与缩放",
+      tut4Body: "<b>鼠标左键直接拖动</b>画面即可平移（无需按空格，播放中也可拖动）；<b>滚轮</b>以鼠标位置为中心缩放；<b>双击画面</b>恢复 100% 居中。",
+      tut5Head: "清晰度选择建议",
+      tut5Body: "默认<b>「自动流畅」</b>速度最快，推荐日常反复看动态；需要细看线条或描边时再切<b>「清晰 (2×)」</b>或<b>「高清」</b>。档位越高耗时与内存越大，超大画布会自动封顶并降低并发，防止内存溢出。",
+      tut6Head: "Ctrl+S 自动刷新",
+      tut6Body: "保持<b>「监听保存：开」</b>，在 CSP 中按 <kbd>Ctrl+S</kbd> 保存后，预览器检测到文件写入稳定会自动重读刷新；也可以随时点击「刷新」强制重新读取。",
+      tut7Head: "运行环境、限制与隐私说明",
+      tut7Body: "支持 <b>Windows 10/11 x64</b>，需本机已安装 Chrome 或 Edge。所有解析与渲染均在本地离线完成，绝不上传或修改你的 <code>.clip</code> 作品；代理预览为速度与细节折中，极细描边或未支持的复杂效果可能与 CSP 略有差异。详细文档见 <a class=\"tutorial-link\" href=\"https://github.com/wsmswjy/wai-high-speed-divine-words/blob/main/docs/TUTORIAL.md\" target=\"_blank\" rel=\"noopener noreferrer\">GitHub 完整教程 (docs/TUTORIAL.md) ↗</a>。",
+      tutorialFoot: "提示：按 <kbd>Esc</kbd> 或点击弹窗外空白区域即可关闭本窗口；弹窗打开时不会误触播放快捷键。",
+      btnTutorialDismiss: "我知道了，继续预览",
+      supportCloseAria: "关闭支持作者窗口",
+      supportTitle: "支持「歪的高速神言」",
+      supportLead: "如果为您节省了时间，带来了便利，恰好您手头宽裕，可以为贫穷的新人原画师打赏点生活费吗？<br/>金额随意，<b>完全自愿</b>；不支持也完全不影响任何功能。",
+      supportWechatLinkTitle: "点击查看微信赞赏码原图",
+      supportWechatAlt: "微信赞赏码 - 歪歪歪",
+      supportWechatCaption: "微信 · 赞赏码",
+      supportAlipayLinkTitle: "点击查看支付宝收款码原图",
+      supportAlipayAlt: "支付宝自愿支持收款码 - 歪歪歪",
+      supportAlipayCaption: "支付宝 · 自愿支持",
+      supportGithubTitle: "打开作者的 GitHub 主页",
+      supportGithubStrong: "我的 GitHub · @wsmswjy ↗",
+      supportGithubDesc: "更多开源项目与后续更新：github.com/wsmswjy",
+      supportWheelTitle: "查看推荐工具：歪的魔幻轮盘",
+      supportWheelStrong: "推荐工具 · 歪的魔幻轮盘 ↗",
+      supportWheelDesc: "和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具",
+      supportFoot: "点二维码可看原图放大。感谢每一份支持，也感谢每一个 Star、Issue 和反馈。<br/>署名：为什么是歪酱 · DeepSeek 与 Gemini",
+      btnSupportDismiss: "暂不支持，继续预览"
+    },
+    "ja": {
+      pageTitle: "歪的高速神言 · CSP 高速プレビューア",
+      brandTitle: "歪的高速神言",
+      brandCredit: "为什么是歪酱 · DeepSeek & Gemini",
+      btnPick: ".clip を開く",
+      pathPlaceholder: "左の「.clip を開く」をクリック、または .clip のパスを貼り付けて Enter…",
+      btnLoadPath: "読込",
+      recentTitle: "最近開いたファイル",
+      recentDefault: "最近のファイル…",
+      timelineTitle: "タイムラインを切り替え",
+      langTitle: "表示言語を切り替え",
+      btnTutorial: "? 使い方",
+      btnTutorialTitle: "使い方ガイドとショートカットを表示",
+      btnSupport: "♥ 作者を支援",
+      btnSupportTitle: "任意のご支援（機能制限は一切ありません）",
+      emptyTitle: ".clip ファイルを開いて高速プレビューを開始",
+      emptyBody: "左上の <b>「.clip を開く」</b> から CSP 作品を選択してください。<br/>元ファイルは読み取り専用で書き換えず、フレームを GPU にキャッシュして滑らかに再生します。<br/>「保存監視」オン時は CSP で <b>Ctrl+S</b> するだけで自動更新されます。",
+      btnPickCenter: ".clip ファイルを選択",
+      timecodeEmpty: "-- / -- フレーム · 00:00.00",
+      timecodeFmt: "{disp} / {end} フレーム · {tc}",
+      btnPrevTitle: "前のフレーム (← または ,)",
+      btnPlayTitle: "再生 / 一時停止 (Space)",
+      btnNextTitle: "次のフレーム (→ または .)",
+      btnPlay: "▶ 再生",
+      btnPause: "⏸ 一時停止",
+      btnLoop: "ループ",
+      btnLoopTitle: "ループ再生",
+      speedTitle: "再生速度",
+      rangeLabel: "範囲",
+      rangeTitle: "指定区間のみレンダリング・ループ再生（長尺カット高速化）",
+      btnApplyRange: "範囲適用",
+      btnCameraOn: "2D カメラ：オン",
+      btnCameraOff: "2D カメラ：オフ",
+      btnCameraTitle: "2D カメラワークのオン / オフを切り替え",
+      clarityBaseTip: "バックエンドの実レンダリング画質を切り替え（既定「自動・高速」が最速。高画質ほど時間とメモリを消費します）",
+      clarityOptAuto: "画質：自動・高速",
+      clarityOptClear: "画質：高精細 (2×)",
+      clarityOptHigh: "画質：最高画質 (高負荷)",
+      clarityNameAuto: "自動・高速",
+      clarityNameClear: "高精細",
+      clarityNameHigh: "最高画質",
+      clarityDisplayAuto: "自動・高速",
+      clarityDisplayClear: "高精細 (2×)",
+      clarityDisplayHigh: "最高画質",
+      clarityHint_clear_quarter: "「高精細 (1/4)」に切り替えました：自動・高速より時間とメモリ消費が増えます",
+      clarityHint_clear_half: "「高精細 (1/2)」に切り替えました：自動・高速より時間とメモリ消費が増えます",
+      clarityHint_high_capped_half: "超大型キャンバス安全保護：メモリ不足防止のため最高画質は 1/2（最大 2 並列）に制限されます",
+      clarityHint_high_native: "「最高画質 (原寸 1.0)」に切り替えました：単一プロセス精密描画のため時間とメモリ消費が大きくなります",
+      clarityPresetIdle: "画質を「{label}」に事前設定しました（.clip を開くと適用されます）",
+      btnOnion: "オニオンスキン",
+      btnOnionTitle: "前後フレームを半透明で重ね表示",
+      btnWatchOn: "保存監視：オン",
+      btnWatchOff: "保存監視：オフ",
+      btnWatchTitle: "CSP で Ctrl+S 保存すると自動で再読み込み",
+      btnReload: "更新",
+      btnReloadTitle: ".clip を強制的に再読み込み",
+      shortcutHint: "操作：Space 再生/停止 ｜ 左ドラッグ 移動 ｜ ホイール 拡大縮小 ｜ ダブルクリック 100% ｜ ← → コマ送り ｜ Home/End 先頭/末尾 ｜ 読み取り専用",
+      statusIdle: "待機中",
+      statusPicking: "ファイル選択待ち…",
+      statusRendering: "レンダリング中 {done} / {total} フレーム（{clarity}）…",
+      statusGpuLoading: "GPU 読み込み中 {done} / {total}",
+      statusReadyWatch: "準備完了 · Ctrl+S 監視中",
+      statusReady: "準備完了",
+      statusError: "エラー",
+      hudCameraOn: "2Dカメラあり",
+      hudCameraOff: "カメラなし",
+      hudNativeScale: "原寸1.0",
+      hudCapped: " · 安全上限",
+      hudZoom: "ズーム {pct}%",
+      toastRenderElapsed: "（レンダリング {sec}秒）",
+      toastCacheHit: "（キャッシュ即表示）",
+      reason_open: "ファイルを開きました",
+      reason_startup: "起動時の読み込み",
+      reason_auto_watch: "CSP の保存を検知して自動更新しました",
+      reason_manual_reload: "手動で強制更新しました",
+      reason_timeline: "タイムラインを切り替えました",
+      reason_camera_on: "2D カメラをオンにしました",
+      reason_camera_off: "2D カメラをオフにしました",
+      reason_range: "フレーム範囲を更新しました",
+      reason_clarity: "画質を切り替えました：{label}",
+      reason_params: "プレビュー設定を更新しました",
+      errNoClip: ".clip ファイルがまだ開かれていません",
+      errEmptyPath: ".clip ファイルのパスを入力または選択してください",
+      errNoTimeline: "この .clip ファイルにはアニメーションタイムラインがありません",
+      errFileNotFound: "ファイルが見つかりません：",
+      errDialogFailed: "ファイル選択ダイアログを開けません（パスを直接貼り付け可）：",
+      errAutoWatchFailed: "自動更新に失敗しました：",
+      errCspfFailed: "cspf レンダリング失敗",
+      errCspfPartial: "cspf の出力フレーム数が不足しています：",
+      errServerError: "サーバーエラー：",
+      modalCloseTitle: "閉じる",
+      tutorialCloseAria: "使い方ガイドを閉じる",
+      tutorialTitle: "歪的高速神言 · 使い方ガイド",
+      tutorialLead: "CSP アニメーション作品をローカル読み取り専用で高速プレビューします。元ファイルは変更・送信されません：",
+      tut1Head: ".clip を読み取り専用で開く",
+      tut1Body: "左上の<b>「.clip を開く」</b>から選択するか、パスを貼り付けて Enter。「最近のファイル」からもすぐ切替できます。元ファイルは変更せず、キャッシュは <code>out/</code> のみに保存します。",
+      tut2Head: "タイムライン・範囲・2D カメラ",
+      tut2Body: "複数タイムラインは上部バーで切替可能。長尺カットは下部の<b>範囲</b>（例：1~48）で区間レンダリングすると高速です。2D カメラのオン/オフ切替や進捗バー表示にも対応します。",
+      tut3Head: "再生操作とループ再再生",
+      tut3Body: "<kbd>Space</kbd> で再生/停止、<kbd>←</kbd> <kbd>→</kbd>（または <kbd>,</kbd> <kbd>.</kbd>）でコマ送り、<kbd>Home</kbd> / <kbd>End</kbd> で先頭/末尾へ。0.25x–2.0x 倍速やオニオンスキン対応。ループオフ時は最終フレームで停止し、再再生で 1 フレーム目から始まります。",
+      tut4Head: "キャンバスの移動とズーム",
+      tut4Body: "<b>左ドラッグ</b>でそのままパン移動（Space 不要、再生中でも移動可）、<b>マウスホイール</b>でカーソル位置を中心にズーム、<b>ダブルクリック</b>で 100% 中央にリセットします。",
+      tut5Head: "画質プリセットの選び方",
+      tut5Body: "既定の<b>「自動・高速」</b>が最速で日常確認におすすめです。線画やフチを詳しく見たい時だけ<b>「高精細 (2×)」</b>や<b>「最高画質」</b>へ。高画質ほど時間とメモリが増え、超大型キャンバスでは自動で上限保護と並列数制限がかかります。",
+      tut6Head: "Ctrl+S 自動更新",
+      tut6Body: "<b>「保存監視：オン」</b>のまま CSP で <kbd>Ctrl+S</kbd> 保存すると、書き込み完了を検知して自動更新します。「更新」ボタンでいつでも手動再読み込みもできます。",
+      tut7Head: "動作環境・制限・プライバシー",
+      tut7Body: "<b>Windows 10/11 x64</b>（Chrome または Edge 導入済み）に対応。解析・描画はすべてローカル完結で、<code>.clip</code> を外部送信・改変しません。プロキシ描画は速度優先のため極細の縁や未対応効果は CSP と若干異なる場合があります。詳細は <a class=\"tutorial-link\" href=\"https://github.com/wsmswjy/wai-high-speed-divine-words/blob/main/docs/TUTORIAL.ja.md\" target=\"_blank\" rel=\"noopener noreferrer\">GitHub 詳細ガイド (docs/TUTORIAL.ja.md) ↗</a> をご覧ください。",
+      tutorialFoot: "ヒント：<kbd>Esc</kbd> キーまたは背景クリックで閉じられます。表示中は再生ショートカットが誤動作しません。",
+      btnTutorialDismiss: "了解、プレビューへ戻る",
+      supportCloseAria: "作者支援ウィンドウを閉じる",
+      supportTitle: "「歪的高速神言」を支援する",
+      supportLead: "もし作業時間の短縮やお役に立てて、少し余裕がありましたら、貧乏な新人原画師に生活費の応援をいただけませんか？<br/>金額は自由で<b>完全に任意</b>です。支援しなくても機能制限は一切ありません。",
+      supportWechatLinkTitle: "クリックして WeChat 支援 QR コード原寸を表示",
+      supportWechatAlt: "WeChat 支援 QR コード - 歪歪歪",
+      supportWechatCaption: "WeChat · 支援コード",
+      supportAlipayLinkTitle: "クリックして Alipay 支援 QR コード原寸を表示",
+      supportAlipayAlt: "Alipay 任意支援 QR コード - 歪歪歪",
+      supportAlipayCaption: "Alipay · 任意支援",
+      supportGithubTitle: "作者の GitHub プロフィールを開く",
+      supportGithubStrong: "作者 GitHub · @wsmswjy ↗",
+      supportGithubDesc: "その他のオープンソース作品と更新情報：github.com/wsmswjy",
+      supportWheelTitle: "おすすめツール：歪的魔幻轮盘を見る",
+      supportWheelStrong: "おすすめツール · 歪的魔幻轮盘 (Wai Magic Wheel) ↗",
+      supportWheelDesc: "CLIP STUDIO PAINT 連携の Windows ラジアルショートカットツール",
+      supportFoot: "QR コードをクリックすると拡大表示できます。ご支援・Star・Issue・フィードバックに感謝します。<br/>クレジット：为什么是歪酱 · DeepSeek & Gemini",
+      btnSupportDismiss: "今は支援せずプレビューへ戻る"
+    },
+    "en": {
+      pageTitle: "Wai High-Speed Divine Words · CSP Live Previewer",
+      brandTitle: "Wai High-Speed Divine Words",
+      brandCredit: "为什么是歪酱 · DeepSeek & Gemini",
+      btnPick: "Open .clip",
+      pathPlaceholder: "Click \"Open .clip\" or paste a .clip file path and press Enter…",
+      btnLoadPath: "Load",
+      recentTitle: "Recently opened files",
+      recentDefault: "Recent files…",
+      timelineTitle: "Switch timeline",
+      langTitle: "Switch UI language",
+      btnTutorial: "? Guide",
+      btnTutorialTitle: "Open user guide and shortcuts",
+      btnSupport: "♥ Support",
+      btnSupportTitle: "Optional support for the author (never affects features)",
+      emptyTitle: "Open a .clip file for full-speed playback",
+      emptyBody: "Click <b>\"Open .clip\"</b> at top-left to choose your CSP project.<br/>Your source file is strictly read-only; rendered frames are cached in GPU memory for smooth playback.<br/>With \"Watch Save\" on, pressing <b>Ctrl+S</b> in CSP refreshes automatically.",
+      btnPickCenter: "Choose .clip File",
+      timecodeEmpty: "Frame -- / -- · 00:00.00",
+      timecodeFmt: "Frame {disp} / {end} · {tc}",
+      btnPrevTitle: "Previous frame (← or ,)",
+      btnPlayTitle: "Play / Pause (Space)",
+      btnNextTitle: "Next frame (→ or .)",
+      btnPlay: "▶ Play",
+      btnPause: "⏸ Pause",
+      btnLoop: "Loop",
+      btnLoopTitle: "Toggle loop playback",
+      speedTitle: "Playback speed",
+      rangeLabel: "Range",
+      rangeTitle: "Render and loop only this frame range to speed up long shots",
+      btnApplyRange: "Apply",
+      btnCameraOn: "2D Camera: ON",
+      btnCameraOff: "2D Camera: OFF",
+      btnCameraTitle: "Toggle 2D camera motion",
+      clarityBaseTip: "Adjust true backend render resolution (\"Auto Fast\" is fastest; higher clarity uses more time and RAM)",
+      clarityOptAuto: "Clarity: Auto Fast",
+      clarityOptClear: "Clarity: Clear (2×)",
+      clarityOptHigh: "Clarity: High (Heavy)",
+      clarityNameAuto: "Auto Fast",
+      clarityNameClear: "Clear",
+      clarityNameHigh: "High",
+      clarityDisplayAuto: "Auto Fast",
+      clarityDisplayClear: "Clear (2×)",
+      clarityDisplayHigh: "High",
+      clarityHint_clear_quarter: "Switched to Clear (1/4): uses more render time and RAM than Auto Fast",
+      clarityHint_clear_half: "Switched to Clear (1/2): uses more render time and RAM than Auto Fast",
+      clarityHint_high_capped_half: "Giant-canvas safety cap: High is capped at 1/2 clarity (max 2 workers) to prevent OOM",
+      clarityHint_high_native: "Switched to High (Native 1.0): single-worker exact render, slower and higher RAM",
+      clarityPresetIdle: "Clarity preset set to {label} (applies when you open a .clip)",
+      btnOnion: "Onion Skin",
+      btnOnionTitle: "Overlay previous and next frames",
+      btnWatchOn: "Watch Save: ON",
+      btnWatchOff: "Watch Save: OFF",
+      btnWatchTitle: "Auto-refresh when you press Ctrl+S in CSP",
+      btnReload: "Reload",
+      btnReloadTitle: "Force reload .clip",
+      shortcutHint: "Shortcuts: Space Play/Pause | Left-drag Pan | Wheel Zoom | Double-click 100% | ← → Step | Home/End First/Last | Read-only",
+      statusIdle: "Ready",
+      statusPicking: "Waiting for file…",
+      statusRendering: "Rendering {done} / {total} frames ({clarity})…",
+      statusGpuLoading: "Loading to GPU {done} / {total}",
+      statusReadyWatch: "Ready · Watching Ctrl+S",
+      statusReady: "Ready",
+      statusError: "Error",
+      hudCameraOn: "2D Camera",
+      hudCameraOff: "No Camera",
+      hudNativeScale: "Native 1.0",
+      hudCapped: " · Safety Cap",
+      hudZoom: "Zoom {pct}%",
+      toastRenderElapsed: " (rendered in {sec}s)",
+      toastCacheHit: " (cache hit, instant)",
+      reason_open: "Opened file",
+      reason_startup: "Initial load",
+      reason_auto_watch: "CSP save detected, auto-refreshed",
+      reason_manual_reload: "Manual force reload",
+      reason_timeline: "Switched timeline",
+      reason_camera_on: "Enabled 2D camera",
+      reason_camera_off: "Disabled 2D camera",
+      reason_range: "Updated frame range",
+      reason_clarity: "Switched clarity: {label}",
+      reason_params: "Updated preview settings",
+      errNoClip: "No .clip file is currently open",
+      errEmptyPath: "Please enter or choose a .clip file path",
+      errNoTimeline: "This .clip file has no animation timeline to preview",
+      errFileNotFound: "File not found: ",
+      errDialogFailed: "Could not open file dialog (you can paste the path directly): ",
+      errAutoWatchFailed: "Auto-refresh failed: ",
+      errCspfFailed: "cspf render failed",
+      errCspfPartial: "cspf produced incomplete frames: ",
+      errServerError: "Server error: ",
+      modalCloseTitle: "Close",
+      tutorialCloseAria: "Close user guide dialog",
+      tutorialTitle: "Wai High-Speed Divine Words · User Guide",
+      tutorialLead: "Local, read-only high-speed previewer for CSP animation projects—never modifies or uploads your files:",
+      tut1Head: "Open .clip Read-Only",
+      tut1Body: "Click <b>\"Open .clip\"</b> at top-left, paste a path and press Enter, or pick from \"Recent files\". Source files are never modified; caches stay strictly in <code>out/</code>.",
+      tut2Head: "Timeline, Range & 2D Camera",
+      tut2Body: "Switch timelines from the top bar when available. For long shots, set a bottom <b>Range</b> (e.g. 1~48) to render only that segment. Toggle 2D camera anytime and track live progress below.",
+      tut3Head: "Playback & Loop Replay",
+      tut3Body: "Press <kbd>Space</kbd> to play/pause, <kbd>←</kbd> <kbd>→</kbd> (or <kbd>,</kbd> <kbd>.</kbd>) to step, <kbd>Home</kbd> / <kbd>End</kbd> for first/last frame, with 0.25x–2.0x speed and Onion Skin. With Loop off, playback pauses at the last frame and restarts from frame 1 on next Play/Space.",
+      tut4Head: "Pan & Zoom Canvas",
+      tut4Body: "<b>Left-click drag</b> directly on the canvas to pan (no Space needed, works while playing); scroll the <b>mouse wheel</b> to zoom around the cursor; <b>double-click</b> to reset to 100%.",
+      tut5Head: "Choosing Clarity",
+      tut5Body: "Keep default <b>\"Auto Fast\"</b> for daily timing checks. Switch to <b>\"Clear (2×)\"</b> or <b>\"High\"</b> when inspecting fine lines or borders. Higher modes take more time and RAM; giant canvases auto-cap clarity and workers to prevent OOM.",
+      tut6Head: "Ctrl+S Auto-Refresh",
+      tut6Body: "Keep <b>\"Watch Save: ON\"</b> so pressing <kbd>Ctrl+S</kbd> in CSP reloads automatically once the save settles. Click \"Reload\" anytime for a manual refresh.",
+      tut7Head: "Requirements, Limits & Privacy",
+      tut7Body: "Runs on <b>Windows 10/11 x64</b> with Chrome or Edge installed. Everything runs offline locally—your <code>.clip</code> artwork is never uploaded or edited. Proxy rendering trades minor details for speed; very thin borders or unsupported effects may differ slightly from CSP. See <a class=\"tutorial-link\" href=\"https://github.com/wsmswjy/wai-high-speed-divine-words/blob/main/docs/TUTORIAL.en.md\" target=\"_blank\" rel=\"noopener noreferrer\">Full GitHub Guide (docs/TUTORIAL.en.md) ↗</a>.",
+      tutorialFoot: "Tip: press <kbd>Esc</kbd> or click outside to close. Playback shortcuts are blocked while any modal is open.",
+      btnTutorialDismiss: "Got it, back to preview",
+      supportCloseAria: "Close support dialog",
+      supportTitle: "Support Wai High-Speed Divine Words",
+      supportLead: "If this tool saved you time and made your workflow easier, and you happen to have a little to spare, would you consider tipping a broke rookie key-animator for living expenses?<br/>Any amount is welcome and <b>completely voluntary</b>; not donating never affects any feature.",
+      supportWechatLinkTitle: "Click to view full-size WeChat tip QR code",
+      supportWechatAlt: "WeChat Tip QR Code - Wai",
+      supportWechatCaption: "WeChat · Tip QR",
+      supportAlipayLinkTitle: "Click to view full-size Alipay support QR code",
+      supportAlipayAlt: "Alipay Voluntary Support QR Code - Wai",
+      supportAlipayCaption: "Alipay · Voluntary Support",
+      supportGithubTitle: "Open author's GitHub profile",
+      supportGithubStrong: "Author GitHub · @wsmswjy ↗",
+      supportGithubDesc: "More open-source projects & updates: github.com/wsmswjy",
+      supportWheelTitle: "Check out recommended tool: Wai Magic Wheel",
+      supportWheelStrong: "Recommended · Wai Magic Wheel (歪的魔幻轮盘) ↗",
+      supportWheelDesc: "Windows radial shortcut wheel built for CLIP STUDIO PAINT",
+      supportFoot: "Click either QR code to enlarge. Thank you for every tip, Star, Issue, and piece of feedback.<br/>Credits: 为什么是歪酱 · DeepSeek & Gemini",
+      btnSupportDismiss: "Not now, back to preview"
+    },
+    "fr": {
+      pageTitle: "Wai High-Speed Divine Words · Visionneuse CSP rapide",
+      brandTitle: "Wai High-Speed Divine Words",
+      brandCredit: "为什么是歪酱 · DeepSeek & Gemini",
+      btnPick: "Ouvrir .clip",
+      pathPlaceholder: "Cliquez sur « Ouvrir .clip » ou collez un chemin .clip puis Entrée…",
+      btnLoadPath: "Charger",
+      recentTitle: "Fichiers récemment ouverts",
+      recentDefault: "Fichiers récents…",
+      timelineTitle: "Changer de chronologie",
+      langTitle: "Changer la langue de l'interface",
+      btnTutorial: "? Guide",
+      btnTutorialTitle: "Afficher le guide d'utilisation et les raccourcis",
+      btnSupport: "♥ Soutenir",
+      btnSupportTitle: "Soutien volontaire à l'auteur (aucun impact sur les fonctions)",
+      emptyTitle: "Ouvrez un fichier .clip pour une lecture fluide",
+      emptyBody: "Cliquez sur <b>« Ouvrir .clip »</b> en haut à gauche pour choisir votre projet CSP.<br/>Le fichier source reste en lecture seule ; les images sont mises en cache GPU pour une lecture fluide.<br/>Avec « Suivi Ctrl+S » actif, enregistrer avec <b>Ctrl+S</b> dans CSP actualise automatiquement.",
+      btnPickCenter: "Choisir un fichier .clip",
+      timecodeEmpty: "Image -- / -- · 00:00.00",
+      timecodeFmt: "Image {disp} / {end} · {tc}",
+      btnPrevTitle: "Image précédente (← ou ,)",
+      btnPlayTitle: "Lecture / Pause (Espace)",
+      btnNextTitle: "Image suivante (→ ou .)",
+      btnPlay: "▶ Lecture",
+      btnPause: "⏸ Pause",
+      btnLoop: "Boucle",
+      btnLoopTitle: "Activer/désactiver la lecture en boucle",
+      speedTitle: "Vitesse de lecture",
+      rangeLabel: "Plage",
+      rangeTitle: "Ne rendre et boucler que cette plage pour accélérer les plans longs",
+      btnApplyRange: "Appliquer",
+      btnCameraOn: "Caméra 2D : ON",
+      btnCameraOff: "Caméra 2D : OFF",
+      btnCameraTitle: "Activer/désactiver les mouvements de caméra 2D",
+      clarityBaseTip: "Ajuster la résolution réelle du moteur de rendu (« Auto fluide » est le plus rapide ; plus net consomme plus de temps et de RAM)",
+      clarityOptAuto: "Netteté : Auto fluide",
+      clarityOptClear: "Netteté : Net (2×)",
+      clarityOptHigh: "Netteté : Haute (lourd)",
+      clarityNameAuto: "Auto fluide",
+      clarityNameClear: "Net",
+      clarityNameHigh: "Haute",
+      clarityDisplayAuto: "Auto fluide",
+      clarityDisplayClear: "Net (2×)",
+      clarityDisplayHigh: "Haute",
+      clarityHint_clear_quarter: "Passé en Net (1/4) : temps de rendu et RAM plus élevés qu'en Auto fluide",
+      clarityHint_clear_half: "Passé en Net (1/2) : temps de rendu et RAM plus élevés qu'en Auto fluide",
+      clarityHint_high_capped_half: "Sécurité grand canevas : Haute plafonnée à 1/2 (max 2 processus) pour éviter le manque de RAM",
+      clarityHint_high_native: "Passé en Haute (Natif 1.0) : rendu exact mono-processus, plus lent et gourmand en RAM",
+      clarityPresetIdle: "Netteté préréglée sur {label} (appliquée à l'ouverture d'un .clip)",
+      btnOnion: "Pelure d'oignon",
+      btnOnionTitle: "Afficher les images précédente et suivante en transparence",
+      btnWatchOn: "Suivi Ctrl+S : ON",
+      btnWatchOff: "Suivi Ctrl+S : OFF",
+      btnWatchTitle: "Actualiser automatiquement lors d'un Ctrl+S dans CSP",
+      btnReload: "Actualiser",
+      btnReloadTitle: "Forcer le rechargement du .clip",
+      shortcutHint: "Raccourcis : Espace Lecture/Pause | Clic gauche glisser Déplacer | Molette Zoom | Double-clic 100 % | ← → Image/image | Home/End Début/Fin | Lecture seule",
+      statusIdle: "Prêt",
+      statusPicking: "En attente du fichier…",
+      statusRendering: "Rendu {done} / {total} images ({clarity})…",
+      statusGpuLoading: "Chargement GPU {done} / {total}",
+      statusReadyWatch: "Prêt · Suivi Ctrl+S",
+      statusReady: "Prêt",
+      statusError: "Erreur",
+      hudCameraOn: "Caméra 2D",
+      hudCameraOff: "Sans caméra",
+      hudNativeScale: "Natif 1.0",
+      hudCapped: " · Plafond",
+      hudZoom: "Zoom {pct}%",
+      toastRenderElapsed: " (rendu en {sec} s)",
+      toastCacheHit: " (cache instantané)",
+      reason_open: "Fichier ouvert",
+      reason_startup: "Chargement initial",
+      reason_auto_watch: "Enregistrement CSP détecté, actualisé",
+      reason_manual_reload: "Actualisation forcée",
+      reason_timeline: "Chronologie changée",
+      reason_camera_on: "Caméra 2D activée",
+      reason_camera_off: "Caméra 2D désactivée",
+      reason_range: "Plage d'images mise à jour",
+      reason_clarity: "Netteté changée : {label}",
+      reason_params: "Paramètres d'aperçu mis à jour",
+      errNoClip: "Aucun fichier .clip n'est ouvert",
+      errEmptyPath: "Veuillez saisir ou sélectionner un chemin de fichier .clip",
+      errNoTimeline: "Ce fichier .clip ne contient aucune chronologie d'animation",
+      errFileNotFound: "Fichier introuvable : ",
+      errDialogFailed: "Impossible d'ouvrir le sélecteur de fichiers (vous pouvez coller le chemin) : ",
+      errAutoWatchFailed: "Échec de l'actualisation automatique : ",
+      errCspfFailed: "Échec du rendu cspf",
+      errCspfPartial: "Nombre d'images cspf incomplet : ",
+      errServerError: "Erreur du serveur : ",
+      modalCloseTitle: "Fermer",
+      tutorialCloseAria: "Fermer la fenêtre du guide",
+      tutorialTitle: "Wai High-Speed Divine Words · Guide d'utilisation",
+      tutorialLead: "Visionneuse locale en lecture seule pour vos projets CSP, sans modification ni envoi de fichiers :",
+      tut1Head: "Ouvrir un .clip en lecture seule",
+      tut1Body: "Cliquez sur <b>« Ouvrir .clip »</b> en haut à gauche, collez un chemin puis Entrée, ou utilisez « Fichiers récents ». Le fichier source n'est jamais modifié ; le cache reste dans <code>out/</code>.",
+      tut2Head: "Chronologie, plage et caméra 2D",
+      tut2Body: "Changez de chronologie dans la barre supérieure si besoin. Sur les plans longs, utilisez la <b>Plage</b> en bas (ex. 1~48) pour accélérer. Activez/désactivez la caméra 2D et suivez la progression.",
+      tut3Head: "Lecture et redémarrage en fin de boucle",
+      tut3Body: "<kbd>Espace</kbd> pour lire/pause, <kbd>←</kbd> <kbd>→</kbd> (ou <kbd>,</kbd> <kbd>.</kbd>) image par image, <kbd>Home</kbd> / <kbd>End</kbd> début/fin, vitesse 0.25x–2.0x et Pelure d'oignon. Sans boucle, la lecture s'arrête à la fin puis repart à l'image 1 au prochain appui.",
+      tut4Head: "Déplacer et zoomer le canevas",
+      tut4Body: "<b>Clic gauche + glisser</b> directement pour déplacer (sans Espace, même en lecture) ; <b>molette</b> pour zoomer autour du curseur ; <b>double-clic</b> pour revenir à 100 %.",
+      tut5Head: "Choisir la netteté",
+      tut5Body: "Gardez <b>« Auto fluide »</b> au quotidien pour une réactivité maximale. Passez en <b>« Net (2×) »</b> ou <b>« Haute »</b> pour inspecter le trait ou les contours. Plus la netteté est élevée, plus la RAM et le temps augmentent ; les très grands canevas sont plafonnés automatiquement.",
+      tut6Head: "Actualisation auto sur Ctrl+S",
+      tut6Body: "Laissez <b>« Suivi Ctrl+S : ON »</b> : chaque <kbd>Ctrl+S</kbd> dans CSP recharge automatiquement une fois l'écriture terminée. Cliquez sur « Actualiser » à tout moment pour forcer la relecture.",
+      tut7Head: "Configuration, limites et confidentialité",
+      tut7Body: "Pour <b>Windows 10/11 x64</b> avec Chrome ou Edge installé. Tout tourne localement hors ligne : vos fichiers <code>.clip</code> ne sont ni envoyés ni modifiés. Le rendu proxy privilégie la vitesse ; certains contours très fins ou effets non pris en charge peuvent légèrement différer de CSP. Voir le <a class=\"tutorial-link\" href=\"https://github.com/wsmswjy/wai-high-speed-divine-words/blob/main/docs/TUTORIAL.fr.md\" target=\"_blank\" rel=\"noopener noreferrer\">Guide complet GitHub (docs/TUTORIAL.fr.md) ↗</a>.",
+      tutorialFoot: "Astuce : appuyez sur <kbd>Échap</kbd> ou cliquez hors de la fenêtre pour fermer. Les raccourcis de lecture sont bloqués tant qu'une fenêtre est ouverte.",
+      btnTutorialDismiss: "Compris, retour à l'aperçu",
+      supportCloseAria: "Fermer la fenêtre de soutien",
+      supportTitle: "Soutenir Wai High-Speed Divine Words",
+      supportLead: "Si cet outil vous a fait gagner du temps et facilité le travail, et que vous avez un peu de marge, pourriez-vous offrir un petit coup de pouce à un jeune animateur-clé sans le sou ?<br/>Le montant est libre et <b>entièrement volontaire</b> ; ne pas faire de don n'affecte aucune fonctionnalité.",
+      supportWechatLinkTitle: "Cliquer pour afficher le QR code WeChat en grand",
+      supportWechatAlt: "QR code de don WeChat - Wai",
+      supportWechatCaption: "WeChat · Pourboire",
+      supportAlipayLinkTitle: "Cliquer pour afficher le QR code Alipay en grand",
+      supportAlipayAlt: "QR code de soutien volontaire Alipay - Wai",
+      supportAlipayCaption: "Alipay · Soutien volontaire",
+      supportGithubTitle: "Ouvrir le profil GitHub de l'auteur",
+      supportGithubStrong: "GitHub de l'auteur · @wsmswjy ↗",
+      supportGithubDesc: "Autres projets open-source et mises à jour : github.com/wsmswjy",
+      supportWheelTitle: "Découvrir l'outil recommandé : Wai Magic Wheel",
+      supportWheelStrong: "Outil recommandé · Wai Magic Wheel (歪的魔幻轮盘) ↗",
+      supportWheelDesc: "Roue de raccourcis Windows conçue pour CLIP STUDIO PAINT",
+      supportFoot: "Cliquez sur un QR code pour l'agrandir. Merci pour chaque don, Star, Issue et retour.<br/>Crédits : 为什么是歪酱 · DeepSeek & Gemini",
+      btnSupportDismiss: "Pas maintenant, retour à l'aperçu"
+    }
+  };
+
+  function loadSavedLang() {
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved && SUPPORTED_LANGS.includes(saved)) return saved;
+    } catch (_) {}
+    // Default is strictly Simplified Chinese regardless of browser/OS locale.
+    return "zh-CN";
+  }
+
+  function saveLang(lang) {
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch (_) {}
+  }
+
+  function t(key, vars) {
+    const dict = I18N[state.lang] || I18N["zh-CN"];
+    let str = dict[key];
+    if (str === undefined) str = I18N["zh-CN"][key] || key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return str;
+  }
+
+  function getClarityShortLabel(mode) {
+    if (mode === "clear") return t("clarityNameClear");
+    if (mode === "high") return t("clarityNameHigh");
+    return t("clarityNameAuto");
+  }
+
+  function getClarityDisplayLabel(mode) {
+    if (mode === "clear") return t("clarityDisplayClear");
+    if (mode === "high") return t("clarityDisplayHigh");
+    return t("clarityDisplayAuto");
+  }
+
+  function localizeClarityHint(code, fallbackRaw) {
+    if (code) {
+      const k = `clarityHint_${code}`;
+      if (I18N["zh-CN"][k] !== undefined) return t(k);
+    }
+    return state.lang === "zh-CN" ? (fallbackRaw || "") : "";
+  }
+
+  function localizeReloadReason(code, fallbackRaw, clarityMode) {
+    if (code === "clarity") {
+      return t("reason_clarity", { label: getClarityDisplayLabel(clarityMode || state.clarity) });
+    }
+    if (code) {
+      const k = `reason_${code}`;
+      if (I18N["zh-CN"][k] !== undefined) return t(k);
+    }
+    return fallbackRaw || "";
+  }
+
+  function localizeBackendError(raw) {
+    if (!raw || state.lang === "zh-CN") return raw || "";
+    const msg = String(raw);
+    if (msg.includes("尚未打开任何 .clip 文件")) return t("errNoClip");
+    if (msg.includes("请输入或选择一个 .clip 文件路径")) return t("errEmptyPath");
+    if (msg.includes("没有动画时间轴")) return t("errNoTimeline");
+    if (msg.startsWith("找不到文件：")) return t("errFileNotFound") + msg.slice("找不到文件：".length);
+    if (msg.startsWith("无法打开系统文件框（可直接粘贴路径）：")) return t("errDialogFailed") + msg.slice("无法打开系统文件框（可直接粘贴路径）：".length);
+    if (msg.startsWith("自动刷新失败：")) return t("errAutoWatchFailed") + msg.slice("自动刷新失败：".length);
+    if (msg.startsWith("cspf 渲染失败")) return t("errCspfFailed") + msg.slice("cspf 渲染失败".length);
+    if (msg.startsWith("cspf 仅生成")) return t("errCspfPartial") + msg.slice("cspf 仅生成".length);
+    if (msg.startsWith("服务异常：")) return t("errServerError") + msg.slice("服务异常：".length);
+    return msg;
+  }
+
+
   const state = {
+    lang: loadSavedLang(),
+    statusKind: "",
+    statusKey: "statusIdle",
+    statusParams: null,
+    clarityHintCode: "",
     serverRevision: -1,
     cacheKey: "",
     frames: [],          // filenames
@@ -476,7 +1199,12 @@
     fps: 24,
     camera: true,
     autoWatch: true,
-    proxyScale: 1,
+    clarity: "auto",
+    clarityLabel: "自动流畅",
+    renderScale: null,
+    clarityCapped: false,
+    clarityHint: "",
+    clipPath: "",
     onionSkin: false,
     loop: true,
     speed: 1.0,
@@ -541,10 +1269,69 @@
     toastTimer = setTimeout(() => { el.style.display = "none"; }, isError ? 6000 : 3200);
   }
 
-  function setStatus(kind, text) {
+  function renderStatusPill() {
     const pill = $("statusPill");
-    pill.className = "status-pill " + kind;
-    pill.textContent = text;
+    pill.className = "status-pill" + (state.statusKind ? " " + state.statusKind : "");
+    const params = state.statusParams ? { ...state.statusParams } : null;
+    if (params && params.clarityMode) {
+      params.clarity = getClarityShortLabel(params.clarityMode);
+    }
+    pill.textContent = t(state.statusKey, params);
+  }
+
+  function setStatusKey(kind, key, params = null) {
+    state.statusKind = kind || "";
+    state.statusKey = key;
+    state.statusParams = params;
+    renderStatusPill();
+  }
+
+  function syncDynamicControlsText() {
+    $("btnPlay").textContent = state.playing ? t("btnPause") : t("btnPlay");
+    $("btnCamera").textContent = state.camera ? t("btnCameraOn") : t("btnCameraOff");
+    $("btnWatch").textContent = state.autoWatch ? t("btnWatchOn") : t("btnWatchOff");
+    const claritySel = $("claritySelect");
+    if (claritySel) {
+      const hint = localizeClarityHint(state.clarityHintCode, state.clarityHint);
+      const baseTip = t("clarityBaseTip");
+      claritySel.title = hint ? `${hint} ｜ ${baseTip}` : baseTip;
+    }
+    renderStatusPill();
+    updateHUD();
+  }
+
+  function applyLanguage(lang, persist = true) {
+    const next = SUPPORTED_LANGS.includes(lang) ? lang : "zh-CN";
+    state.lang = next;
+    if (persist) saveLang(next);
+    document.documentElement.lang = next;
+    document.title = t("pageTitle");
+    const langSel = $("langSelect");
+    if (langSel && langSel.value !== next) langSel.value = next;
+
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      el.innerHTML = t(el.getAttribute("data-i18n-html"));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.placeholder = t(el.getAttribute("data-i18n-placeholder"));
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      el.title = t(el.getAttribute("data-i18n-title"));
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
+    });
+    document.querySelectorAll("[data-i18n-alt]").forEach((el) => {
+      el.alt = t(el.getAttribute("data-i18n-alt"));
+    });
+
+    const recentFirst = $("recentSelect") && $("recentSelect").querySelector('option[value=""]');
+    if (recentFirst) recentFirst.textContent = t("recentDefault");
+
+    syncDynamicControlsText();
   }
 
   function setProgress(pct, visible) {
@@ -561,6 +1348,15 @@
     state.bitmaps = [];
   }
 
+  function formatRenderScale(scale) {
+    if (scale === null || scale === undefined || Number(scale) >= 0.999) return t("hudNativeScale");
+    const s = Number(scale);
+    if (Math.abs(s - 0.5) < 1e-3) return "1/2";
+    if (Math.abs(s - 0.25) < 1e-3) return "1/4";
+    if (Math.abs(s - 0.125) < 1e-3) return "1/8";
+    return `${Math.round(s * 100)}%`;
+  }
+
   function formatTimecode(frameNum, fps) {
     const sec = frameNum / (fps || 24);
     const m = Math.floor(sec / 60);
@@ -571,20 +1367,30 @@
   function updateHUD() {
     const total = state.frames.length;
     if (!total) {
-      $("timecode").textContent = "第 -- / -- 帧 · 00:00.00";
+      $("timecode").textContent = t("timecodeEmpty");
       $("hudBadge").style.display = "none";
       return;
     }
     // The manager keeps zero-based indices (and cspf/cache files stay 0000…),
-    // but everything shown to the user is one-based: first frame is 第 1 帧.
+    // but everything shown to the user is one-based: first frame is 1.
     const dispFrame = state.fromFrame + state.curIdx + 1;
     const endFrame = state.fromFrame + total;
-    $("timecode").textContent = `第 ${dispFrame} / ${endFrame} 帧 · ${formatTimecode(dispFrame - 1, state.fps)}`;
+    $("timecode").textContent = t("timecodeFmt", {
+      disp: dispFrame,
+      end: endFrame,
+      tc: formatTimecode(dispFrame - 1, state.fps),
+    });
     $("scrubber").value = String(state.curIdx);
 
     const hud = $("hudBadge");
     hud.style.display = "block";
-    hud.textContent = `${state.clipName} · ${state.fps}fps · ${state.camera ? "含2D摄像机" : "无摄像机"} · ${state.proxyScale < 1 ? "50%代理" : "原画"} · 缩放 ${Math.round(view.zoom * 100)}%`;
+    const scaleTag = formatRenderScale(state.renderScale);
+    const resTag = (canvas.width > 0 && canvas.height > 0) ? ` · ${canvas.width}×${canvas.height}` : "";
+    const capTag = state.clarityCapped ? t("hudCapped") : "";
+    const camTag = state.camera ? t("hudCameraOn") : t("hudCameraOff");
+    const clarityShort = getClarityShortLabel(state.clarity);
+    const zoomTag = t("hudZoom", { pct: Math.round(view.zoom * 100) });
+    hud.textContent = `${state.clipName} · ${state.fps}fps · ${camTag} · ${clarityShort}(${scaleTag}${resTag}${capTag}) · ${zoomTag}`;
   }
 
   function drawCurrentFrame() {
@@ -626,7 +1432,7 @@
     if (!total) return;
 
     setProgress(5, true);
-    setStatus("rendering", `正在载入显存 0 / ${total}`);
+    setStatusKey("rendering", "statusGpuLoading", { done: 0, total });
 
     const batchSize = 8;
     let done = 0;
@@ -640,15 +1446,9 @@
           const resp = await fetch(`/frames/${encodeURIComponent(cacheKey)}/${encodeURIComponent(fname)}`);
           if (!resp.ok) return;
           const blob = await resp.blob();
-          let bm;
-          if (state.proxyScale < 1 && typeof createImageBitmap === "function") {
-            const tmp = await createImageBitmap(blob);
-            const targetW = Math.max(16, Math.round(tmp.width * state.proxyScale));
-            bm = await createImageBitmap(tmp, { resizeWidth: targetW, resizeQuality: "medium" });
-            tmp.close();
-          } else {
-            bm = await createImageBitmap(blob);
-          }
+          // Always decode the backend-rendered PNG at 1:1 native bitmap size
+          // so clarity strictly reflects cspf's actual render resolution.
+          const bm = await createImageBitmap(blob);
           if (token === state.decodeToken) {
             state.bitmaps[idx] = bm;
             if (idx === state.curIdx) drawCurrentFrame();
@@ -660,12 +1460,12 @@
       if (token !== state.decodeToken) return;
       done = Math.min(total, i + batchSize);
       setProgress(Math.round((done / total) * 100), true);
-      setStatus("rendering", `正在载入显存 ${done} / ${total}`);
+      setStatusKey("rendering", "statusGpuLoading", { done, total });
     }
 
     if (token !== state.decodeToken) return;
     setProgress(100, false);
-    setStatus("ready", state.autoWatch ? "就绪 · 监听 Ctrl+S" : "就绪");
+    setStatusKey("ready", state.autoWatch ? "statusReadyWatch" : "statusReady");
     drawCurrentFrame();
     if (autoPlay) setPlaying(true);
   }
@@ -679,7 +1479,7 @@
       drawCurrentFrame();
     }
     state.playing = Boolean(flag) && canPlay;
-    $("btnPlay").textContent = state.playing ? "⏸ 暂停" : "▶ 播放";
+    $("btnPlay").textContent = state.playing ? t("btnPause") : t("btnPlay");
     if (state.playing) {
       state.lastRafTime = performance.now();
       state.accumMs = 0;
@@ -715,7 +1515,11 @@
   function syncRecentDropdown(recent) {
     const sel = $("recentSelect");
     const curVal = sel.value;
-    sel.innerHTML = '<option value="">最近文件…</option>';
+    sel.innerHTML = "";
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = t("recentDefault");
+    sel.appendChild(defOpt);
     for (const p of (recent || [])) {
       const opt = document.createElement("option");
       opt.value = p;
@@ -755,11 +1559,30 @@
     state.clipName = data.clip_name || "";
     state.camera = Boolean(data.camera);
     state.autoWatch = Boolean(data.auto_watch);
+    if (data.clarity) {
+      state.clarity = data.clarity;
+      state.clarityLabel = data.clarity_label || (data.clarity === "clear" ? "清晰" : (data.clarity === "high" ? "高清" : "自动流畅"));
+    }
+    state.renderScale = (data.render_scale === undefined) ? null : data.render_scale;
+    state.clarityCapped = Boolean(data.clarity_capped);
+    state.clarityHint = data.clarity_hint || "";
+    state.clarityHintCode = data.clarity_hint_code || "";
 
-    $("btnCamera").textContent = state.camera ? "2D 摄像机：开" : "2D 摄像机：关";
+    const claritySel = $("claritySelect");
+    if (claritySel && document.activeElement !== claritySel && claritySel.value !== state.clarity) {
+      claritySel.value = state.clarity;
+    }
+    if (claritySel) {
+      claritySel.classList.toggle("clarity-elevated", state.clarity !== "auto");
+      const hint = localizeClarityHint(state.clarityHintCode, state.clarityHint);
+      const baseTip = t("clarityBaseTip");
+      claritySel.title = hint ? `${hint} ｜ ${baseTip}` : baseTip;
+    }
+
+    $("btnCamera").textContent = state.camera ? t("btnCameraOn") : t("btnCameraOff");
     $("btnCamera").className = "btn" + (state.camera ? " active" : "");
 
-    $("btnWatch").textContent = state.autoWatch ? "监听保存：开" : "监听保存：关";
+    $("btnWatch").textContent = state.autoWatch ? t("btnWatchOn") : t("btnWatchOff");
     $("btnWatch").className = "btn" + (state.autoWatch ? " watch-on" : "");
 
     if (data.selected_timeline) {
@@ -769,7 +1592,7 @@
     }
 
     if (data.status === "idle") {
-      setStatus("", "就绪");
+      setStatusKey("", "statusIdle");
       setProgress(0, false);
       return;
     }
@@ -778,17 +1601,17 @@
       const done = data.rendered_count || 0;
       const total = Math.max(1, data.total_frames || 1);
       const pct = Math.round((done / total) * 100);
-      setStatus("rendering", `正在渲染 ${done} / ${total} 帧…`);
+      setStatusKey("rendering", "statusRendering", { done, total, clarityMode: state.clarity });
       setProgress(pct, true);
       return;
     }
 
     if (data.status === "error") {
-      setStatus("error", "出错");
+      setStatusKey("error", "statusError");
       setProgress(0, false);
       if (data.error && data.error !== state.lastShownError) {
         state.lastShownError = data.error;
-        showToast(data.error, true);
+        showToast(localizeBackendError(data.error), true);
       }
       return;
     }
@@ -798,7 +1621,9 @@
       const needReload = data.revision !== state.serverRevision || data.cache_key !== state.cacheKey;
       if (needReload) {
         const wasFirst = state.serverRevision === -1;
-        if (state.cacheKey !== data.cache_key) resetView();
+        const clipChanged = Boolean(data.clip_path && state.clipPath && state.clipPath !== data.clip_path);
+        if (clipChanged || !state.cacheKey) resetView();
+        state.clipPath = data.clip_path || "";
         state.serverRevision = data.revision;
         state.cacheKey = data.cache_key;
         state.frames = data.frames || [];
@@ -811,9 +1636,12 @@
         scrubber.value = String(state.curIdx);
         scrubber.disabled = state.frames.length <= 1;
 
-        if (data.reload_reason) {
-          const sec = data.render_elapsed_ms ? `（渲染耗时 ${(data.render_elapsed_ms / 1000).toFixed(1)}s）` : "（命中缓存，秒开）";
-          showToast(`${data.reload_reason}${sec}`);
+        if (data.reload_reason || data.reload_reason_code) {
+          const reasonTxt = localizeReloadReason(data.reload_reason_code, data.reload_reason, state.clarity);
+          const sec = data.render_elapsed_ms
+            ? t("toastRenderElapsed", { sec: (data.render_elapsed_ms / 1000).toFixed(1) })
+            : t("toastCacheHit");
+          showToast(`${reasonTxt}${sec}`);
         }
         decodeAllFramesToGPU(state.cacheKey, state.frames, wasFirst || state.playing);
       }
@@ -828,7 +1656,7 @@
     });
     const data = await resp.json();
     if (!data.ok && data.error) {
-      showToast(data.error, true);
+      showToast(localizeBackendError(data.error), true);
     } else if (data.ok && data.status) {
       applyServerState(data);
     }
@@ -849,6 +1677,7 @@
       state.isPolling = false;
     }
   }
+  applyLanguage(state.lang, false);
   setInterval(pollStatus, 500);
   pollStatus();
 
@@ -869,7 +1698,7 @@
     pickingFile = true;
     $("btnPick").disabled = true;
     $("btnPickCenter").disabled = true;
-    setStatus("rendering", "等待选择文件…");
+    setStatusKey("rendering", "statusPicking");
     try {
       const res = await apiPost("/api/pick-file", {});
       if (!res || res.cancelled || !res.ok) {
@@ -944,10 +1773,28 @@
     apiPost("/api/render", { camera: !state.camera, reason: !state.camera ? "开启 2D 摄像机" : "关闭 2D 摄像机" });
   });
 
-  $("proxySelect").addEventListener("change", (e) => {
-    state.proxyScale = parseFloat(e.target.value) || 1;
-    if (state.cacheKey && state.frames.length) {
-      decodeAllFramesToGPU(state.cacheKey, state.frames, state.playing);
+  $("langSelect").addEventListener("change", (e) => {
+    applyLanguage(e.target.value, true);
+  });
+
+  $("claritySelect").addEventListener("change", async (e) => {
+    const nextClarity = e.target.value || "auto";
+    const label = getClarityDisplayLabel(nextClarity);
+    // Pause playback and invalidate any in-flight GPU decode so frames from
+    // the previous clarity never mix with the new render.
+    if (state.playing) setPlaying(false);
+    state.decodeToken += 1;
+    const res = await apiPost("/api/render", {
+      clarity: nextClarity,
+      reason: `切换清晰度：${label}`,
+    });
+    if (res && res.ok) {
+      if (res.status === "idle") {
+        showToast(t("clarityPresetIdle", { label }));
+      } else if ((res.clarity_hint_code || res.clarity_hint) && (res.status === "rendering" || res.clarity_capped)) {
+        const hintTxt = localizeClarityHint(res.clarity_hint_code, res.clarity_hint);
+        if (hintTxt) showToast(hintTxt);
+      }
     }
   });
 
@@ -1012,32 +1859,50 @@
   });
 
   const supportModal = $("supportModal");
-  let supportReturnFocus = null;
-  function openSupport() {
-    supportReturnFocus = document.activeElement;
-    supportModal.hidden = false;
-    $("btnSupport").setAttribute("aria-expanded", "true");
-    $("btnSupportClose").focus();
+  const tutorialModal = $("tutorialModal");
+  const modals = [
+    { el: tutorialModal, trigger: $("btnTutorial"), closeBtn: $("btnTutorialClose"), dismissBtn: $("btnTutorialDismiss"), returnFocus: null },
+    { el: supportModal, trigger: $("btnSupport"), closeBtn: $("btnSupportClose"), dismissBtn: $("btnSupportDismiss"), returnFocus: null },
+  ];
+
+  function closeModal(entry) {
+    if (!entry || entry.el.hidden) return;
+    entry.el.hidden = true;
+    if (entry.trigger) entry.trigger.setAttribute("aria-expanded", "false");
+    if (entry.returnFocus && typeof entry.returnFocus.focus === "function") entry.returnFocus.focus();
+    entry.returnFocus = null;
   }
-  function closeSupport() {
-    if (supportModal.hidden) return;
-    supportModal.hidden = true;
-    $("btnSupport").setAttribute("aria-expanded", "false");
-    if (supportReturnFocus && typeof supportReturnFocus.focus === "function") supportReturnFocus.focus();
+
+  function openModal(entry) {
+    for (const m of modals) {
+      if (m !== entry && !m.el.hidden) closeModal(m);
+    }
+    entry.returnFocus = document.activeElement;
+    entry.el.hidden = false;
+    if (entry.trigger) entry.trigger.setAttribute("aria-expanded", "true");
+    if (entry.closeBtn) entry.closeBtn.focus();
   }
-  $("btnSupport").addEventListener("click", openSupport);
-  $("btnSupportClose").addEventListener("click", closeSupport);
-  $("btnSupportDismiss").addEventListener("click", closeSupport);
-  supportModal.addEventListener("click", (e) => {
-    if (e.target === supportModal) closeSupport();
-  });
+
+  function getOpenModal() {
+    return modals.find((m) => !m.el.hidden) || null;
+  }
+
+  for (const entry of modals) {
+    if (entry.trigger) entry.trigger.addEventListener("click", () => openModal(entry));
+    if (entry.closeBtn) entry.closeBtn.addEventListener("click", () => closeModal(entry));
+    if (entry.dismissBtn) entry.dismissBtn.addEventListener("click", () => closeModal(entry));
+    entry.el.addEventListener("click", (e) => {
+      if (e.target === entry.el) closeModal(entry);
+    });
+  }
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
-    if (!supportModal.hidden) {
+    const activeModal = getOpenModal();
+    if (activeModal) {
       if (e.key === "Escape") {
         e.preventDefault();
-        closeSupport();
+        closeModal(activeModal);
       }
       return;
     }

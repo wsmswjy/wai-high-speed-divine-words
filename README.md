@@ -21,6 +21,9 @@
 
 - **只读打开 `.clip`**：渲染帧只写入工具自己的 `out/` 缓存目录。
 - **快速低画质代理**：按输出档位读取降采样纹理；支持跨帧纹理缓存、重复 FrameState 去重。
+- **多档真实清晰度**：默认「自动流畅」保持最快；可切「清晰 (2×)」或「高清」让后端真正以更高分辨率渲染。不同档位缓存隔离，切换时取消旧渲染；超大画布（≥4096px）的「高清」自动封顶为 1/2、并发降至 2，避免误开原画导致内存溢出。实际档位/比例/输出尺寸显示在 HUD。
+- **四语言界面与教程**：**简体中文（默认）/ 日本語 / English / Français**；顶栏选择后写入 `localStorage` 记忆，首次始终默认中文。切换语言实时刷新界面、HUD、清晰度提示、教程与支持弹窗，不中断播放或渲染。
+- **内置使用教程**：点击顶栏「? 使用教程」查看 7 步图文指南（不自动弹窗）；完整文档：[简体中文](docs/TUTORIAL.md) · [日本語](docs/TUTORIAL.ja.md) · [English](docs/TUTORIAL.en.md) · [Français](docs/TUTORIAL.fr.md)。
 - **保留动画正确性**：
   - 关键帧图层、文件夹关键帧变换、彩色图层；
   - 赛璐珞切换、隐藏层与退场时间边界；
@@ -113,8 +116,8 @@ cargo build --release -p cspf
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
-  -PortableZip "wai-high-speed-divine-words-v1.1.3-windows-x64-portable.zip" `
-  -OutputExe "wai-high-speed-divine-words-v1.1.3-windows-x64-setup.exe"
+  -PortableZip "wai-high-speed-divine-words-v1.1.5-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.5-windows-x64-setup.exe"
 ```
 
 构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。
@@ -138,6 +141,11 @@ patches/                   对上游 csp-format 的源码补丁
 upstream-overrides/        修改后的上游 Rust 文件
 installer/                 Windows 安装器 C# 源码、清单、构建脚本与可选 .iss
 docs/assets/support/       经作者提供并同意公开的打赏码
+docs/TUTORIAL.md           使用教程（简体中文，默认）
+docs/TUTORIAL.ja.md        使い方ガイド（日本語）
+docs/TUTORIAL.en.md        User Guide (English)
+docs/TUTORIAL.fr.md        Guide d'utilisation (Français)
+scripts/check_i18n.py      四语言字典键与占位符一致性校验脚本
 SUPPORT.md                 自愿支持作者说明
 ```
 
