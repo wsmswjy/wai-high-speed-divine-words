@@ -47,9 +47,11 @@
 
 ## 下载与使用（Windows）
 
-1. 到本仓库的 **Releases** 下载 Windows 便携包并解压。
-2. 需要本机有 Python 3（便携包使用 `pythonw`/`python` 或 `pyw` 启动）以及 Chrome 或 Edge。没有签名证书，Windows 可能提示未知发布者；请只从本仓库 Releases 下载。
-3. 双击 `run_windows.bat`（预览器桌面窗口），或运行：
+1. 到本仓库的 **[Releases](https://github.com/wsmswjy/wai-high-speed-divine-words/releases)** 二选一：
+   - **便携压缩包** `...-portable.zip`：解压到任意文件夹，内含 Python 运行时、cspf 和预览器；不写系统注册表，不需要另装 Python。
+   - **安装包** `...-setup.exe`：双击安装到当前用户目录，创建桌面/开始菜单快捷方式与卸载入口；不需要另装 Python。
+2. 两种包都面向 Windows 10/11 x64，需要本机有 Chrome 或 Edge。没有代码签名证书，Windows 可能提示未知发布者；请只从本仓库 Releases 下载。
+3. 便携版解压后双击 `run_windows.bat`；安装版双击桌面快捷方式 `WaiHighSpeedDivineWords`（窗口标题为「歪的高速神言」）。也可在便携版目录运行：
 
    ```powershell
    python csp_preview.py --desktop
@@ -77,7 +79,7 @@
    python csp_preview.py --desktop
    ```
 
-本项目 Python 端只用标准库，不需要 pip 安装额外包。
+本项目 Python 端只用标准库，不需要 pip 安装额外包。Release 的便携包和安装包已内置官方 Python 3.12.10 嵌入运行时；从源码目录运行才需要自备 Python 3.12+。
 
 ## 从源码重建 cspf
 

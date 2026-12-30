@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if exist "python\pythonw.exe" (
+  start "" "%~dp0python\pythonw.exe" "%~dp0csp_preview.py" --desktop
+  exit /b 0
+)
 if exist ".venv\Scripts\pythonw.exe" (
   start "" ".venv\Scripts\pythonw.exe" "%~dp0csp_preview.py" --desktop
   exit /b 0
