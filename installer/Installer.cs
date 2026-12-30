@@ -14,15 +14,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("CSP 流畅预览器安装程序 · 为什么是歪酱 · DeepSeek 与 Gemini")]
 [assembly: AssemblyCompany("为什么是歪酱")]
 [assembly: AssemblyProduct("歪的高速神言")]
-[assembly: AssemblyVersion("1.1.2.0")]
-[assembly: AssemblyFileVersion("1.1.2.0")]
+[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyFileVersion("1.1.3.0")]
 
 namespace WaiHighSpeedInstaller
 {
     static class InstallerEngine
     {
         public const string AppName = "歪的高速神言";
-        public const string Version = "1.1.2";
+        public const string Version = "1.1.3";
         public const string ShortcutName = "歪的高速神言.lnk";
         public const string LegacyShortcutName = "WaiHighSpeedDivineWords.lnk";
         public const string RegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WaiHighSpeedDivineWords";

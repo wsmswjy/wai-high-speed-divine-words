@@ -444,11 +444,11 @@
       </figure>
     </div>
     <div class="support-others">
-      <a href="https://github.com/wsmswjy" target="_blank" rel="noopener" title="打开作者的 GitHub 主页">
+      <a href="https://github.com/wsmswjy" target="_blank" rel="noopener noreferrer" title="打开作者的 GitHub 主页">
         <strong>我的 GitHub · @wsmswjy ↗</strong>
         <span>更多开源项目与后续更新：github.com/wsmswjy</span>
       </a>
-      <a href="https://github.com/wsmswjy/waijiang-magic-wheel" target="_blank" rel="noopener" title="查看推荐工具：歪的魔幻轮盘">
+      <a href="https://github.com/wsmswjy/waijiang-magic-wheel" target="_blank" rel="noopener noreferrer" title="查看推荐工具：歪的魔幻轮盘">
         <strong>推荐工具 · 歪的魔幻轮盘 ↗</strong>
         <span>和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具</span>
       </a>
@@ -978,12 +978,12 @@
 
   viewport.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
+    if (!state.frames.length) return;
     if (e.target && e.target.closest && e.target.closest("button, a, input, select, textarea")) return;
     e.preventDefault();
     view.panning = true;
     view.lastX = e.clientX;
     view.lastY = e.clientY;
-    if (state.playing) setPlaying(false);
     viewport.classList.add("panning");
   });
 
@@ -1005,6 +1005,7 @@
   });
 
   viewport.addEventListener("dblclick", (e) => {
+    if (!state.frames.length) return;
     e.preventDefault();
     resetView();
     updateHUD();
@@ -1040,7 +1041,11 @@
       }
       return;
     }
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) {
+      // A focused range slider (scrubber) must not swallow Space play/pause.
+      const isRange = e.target.tagName === "INPUT" && e.target.type === "range";
+      if (!(isRange && e.code === "Space")) return;
+    }
     if (e.code === "Space") {
       e.preventDefault();
       if (!e.repeat) {
