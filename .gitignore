@@ -1,0 +1,21 @@
+# Private/local artwork, tests and generated caches — never commit these.
+*.clip
+*.clip.bak
+*.cmc
+*.png
+*.jpg
+!docs/assets/support/wechat-reward.png
+!docs/assets/support/alipay-reward.jpg
+!run_windows.bat
+
+.venv/
+out/
+dist/
+**/__pycache__/
+**/target/
+*.pyc
+*.pyo
+*.log
+
+# Locally supplied renderer binary (download from Releases).
+/tools/

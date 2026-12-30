@@ -1,0 +1,2060 @@
+diff --git a/crates/csp-format/src/animation.rs b/crates/csp-format/src/animation.rs
+index 9d25ce6..486192a 100644
+--- a/crates/csp-format/src/animation.rs
++++ b/crates/csp-format/src/animation.rs
+@@ -143,8 +143,12 @@ impl Curve {
+         let kind = node.attribute("Type").unwrap_or_default().to_owned();
+         let axis = node.attribute("Axis").map(str::to_owned);
+         let numbers = |name: &str| node.child(name).and_then(|n| n.value.as_numbers());
+-        let frames = numbers("Frame").ok_or_else(|| Error::format(format!("FCurve {kind} has no Frame")))?;
+-        let values = numbers("Value").ok_or_else(|| Error::format(format!("FCurve {kind} has no Value")))?;
++        let (frames, values) = match (numbers("Frame"), numbers("Value")) {
++            (Some(frames), Some(values)) => (frames, values),
++            (None, None) => return Ok(Curve { kind, axis, keys: Vec::new() }),
++            (None, Some(_)) => bail!("FCurve {kind} has no Frame"),
++            (Some(_), None) => bail!("FCurve {kind} has no Value"),
++        };
+         if values.len() != frames.len() {
+             bail!("FCurve {kind}: {} frames, {} values", frames.len(), values.len());
+         }
+@@ -225,9 +229,8 @@ pub struct Clip {
+ }
+ 
+ impl Clip {
+-    /// Reads the clip of a track mixer document.
+-    pub fn from_document(document: &Document) -> Result<Self> {
+-        let clip = document.action_clip().ok_or_else(|| Error::format("Track mixer has no ActionNodeClip"))?;
++    /// Reads one `ActionNodeClip` node.
++    pub fn from_node(clip: &Node) -> Result<Self> {
+         let number = |path: &[&str]| clip.find(path).and_then(|n| n.value.as_f64()).unwrap_or(0.0);
+         let mut params = Vec::new();
+         let mut curves = Vec::new();
+@@ -250,6 +253,26 @@ impl Clip {
+         })
+     }
+ 
++    /// Reads the first clip of a track mixer document, or `None` when the
++    /// mixer has no `ActionNodeClip` (e.g. an empty or unassigned track).
++    pub fn from_document_opt(document: &Document) -> Result<Option<Self>> {
++        match document.action_clip() {
++            Some(clip) => Ok(Some(Self::from_node(clip)?)),
++            None => Ok(None),
++        }
++    }
++
++    /// Reads all `ActionNodeClip` nodes of a track mixer document (empty for
++    /// tracks without clips, multiple for split clips).
++    pub fn all_from_document(document: &Document) -> Result<Vec<Self>> {
++        document.action_clips().into_iter().map(Self::from_node).collect()
++    }
++
++    /// Reads the clip of a track mixer document.
++    pub fn from_document(document: &Document) -> Result<Self> {
++        Self::from_document_opt(document)?.ok_or_else(|| Error::format("Track mixer has no ActionNodeClip"))
++    }
++
+     /// Motion ticks at timeline ticks `t`.
+     pub fn motion_at(&self, t: f64) -> f64 {
+         let (ts, te) = self.time;
+@@ -413,6 +436,9 @@ pub struct Track {
+     pub labels: Vec<Label>,
+     /// From `TrackActionMixer2` (or `TrackActionMixer` when that is absent).
+     pub clip: Option<Clip>,
++    /// Additional clips when a track has split clips (more than one `ActionNodeClip`).
++    #[serde(skip)]
++    pub extra_clips: Vec<Clip>,
+     /// The values at the current frame (`TrackValueMap`).
+     pub value_map: Vec<MapEntry>,
+     /// The decoded mixer documents: `TrackActionMixer` and `TrackActionMixer2` (external chunk id and document).
+@@ -420,6 +446,22 @@ pub struct Track {
+     pub mixers: [Option<(String, Document)>; 2],
+ }
+ 
++impl Track {
++    /// All clips on this track, in document order.
++    pub fn clips(&self) -> impl Iterator<Item = &Clip> {
++        self.clip.iter().chain(self.extra_clips.iter())
++    }
++
++    /// The clip active at timeline ticks `t` (for split-clip tracks, picks
++    /// the clip whose `TimeClip` covers `t`, falling back to the first clip).
++    pub fn clip_at(&self, t: f64) -> Option<&Clip> {
++        if self.extra_clips.is_empty() {
++            return self.clip.as_ref();
++        }
++        self.clips().find(|c| t >= c.time.0 && t < c.time.1).or(self.clip.as_ref())
++    }
++}
++
+ /// A `TimeLineLabel`: a timeline label (type 0), an in-between mark ○ on a
+ /// cel track (type 1) or a named track label with a length (type 3).
+ #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+@@ -619,6 +661,9 @@ impl Animation {
+             });
+             next = row.int("NextTimeLine");
+         }
++        if timelines.is_empty() {
++            return Ok(None);
++        }
+         let current = bank.map(|b| b.int("CurrentIndex")).unwrap_or(0).clamp(0, timelines.len() as i64 - 1) as usize;
+         Ok(Some(Animation { timelines, current, onion_skin: onion_skin(&file.canvas.row), frame: frame(file) }))
+     }
+@@ -648,10 +693,19 @@ fn read_track(
+         let document = Document::parse(&cmt::unpack(payload)?)?;
+         mixers[slot] = Some((id, document));
+     }
+-    let clip = match mixers[1].as_ref().or(mixers[0].as_ref()) {
+-        Some((_, document)) => Some(Clip::from_document(document)?),
+-        None => None,
+-    };
++    let mut all_clips = Vec::new();
++    for slot in [1usize, 0usize] {
++        if let Some((_, document)) = mixers[slot].as_ref() {
++            let parsed = Clip::all_from_document(document)?;
++            if !parsed.is_empty() {
++                all_clips = parsed;
++                break;
++            }
++        }
++    }
++    let mut clips_iter = all_clips.into_iter();
++    let clip = clips_iter.next();
++    let extra_clips: Vec<Clip> = clips_iter.collect();
+     let value_map = match row.blob("TrackValueMap") {
+         Some(data) if !data.is_empty() => parse_value_map(data)?,
+         _ => Vec::new(),
+@@ -665,6 +719,7 @@ fn read_track(
+         option_flag: row.int("TrackOptionFlag"),
+         labels: labels(row.int("TrackLabelFirstIndex"))?,
+         clip,
++        extra_clips,
+         value_map,
+         mixers,
+     })
+@@ -716,6 +771,23 @@ fn onion_skin(row: &Row) -> Option<OnionSkin> {
+ fn frame(file: &ClipFile) -> Frame {
+     let row = &file.canvas.row;
+     let unit = crate::model::Unit::from_code(row.int("CropFrameUnitKind"));
++    if std::env::var_os("CSPF_TRACE_FRAME").is_some() {
++        eprintln!(
++            "TRACE_FRAME unit={:?} crop=({},{}) inner=({},{}) crop_off=({},{}) inner_off=({},{}) canvas={}x{} dpi={}",
++            unit,
++            row.real("CropFrameWidth"),
++            row.real("CropFrameHeight"),
++            row.real("CropFrameInnerWidth"),
++            row.real("CropFrameInnerHeight"),
++            row.real("CropFrameCropOffsetX"),
++            row.real("CropFrameCropOffsetY"),
++            row.real("CropFrameInnerOffsetX"),
++            row.real("CropFrameInnerOffsetY"),
++            file.canvas.width_px,
++            file.canvas.height_px,
++            file.canvas.resolution
++        );
++    }
+     let px = |column: &str| unit.to_pixels(row.real(column), file.canvas.resolution);
+     let (cw, ch) = (file.canvas.width_px as f64, file.canvas.height_px as f64);
+     let crop = (px("CropFrameWidth"), px("CropFrameHeight"));
+@@ -787,7 +859,7 @@ pub struct LayerTransform {
+ /// What a frame changes in the layer tree: which layers are not drawn
+ /// (cels not shown, light-table layers), keyframed layers' transforms and
+ /// cameras' maps (frame position → canvas position of the folder's content).
+-#[derive(Debug, Clone, Default, serde::Serialize)]
++#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+ pub struct FrameState {
+     /// Layers not drawn at this frame.
+     pub hidden: HashSet<i64>,
+@@ -806,6 +878,33 @@ fn opacity_256(percent: f64) -> i64 {
+     (percent * 256.0 / 100.0).round().clamp(0.0, 256.0) as i64
+ }
+ 
++fn has_keyframe_channels(clip: &Clip) -> bool {
++    const NAMES: [&str; 6] = [
++        "ImageCenter",
++        "ImagePosition",
++        "ImageAspectScale",
++        "ImageScale",
++        "ImageRotation",
++        "Opacity",
++    ];
++    clip.curves.iter().any(|c| NAMES.contains(&c.kind.as_str()))
++        || clip.params.iter().any(|p| NAMES.contains(&p.name.as_str()))
++}
++
++fn keyframe_transform(clip: &Clip, t: f64) -> LayerTransform {
++    let center = clip.pair("ImageCenter", t).unwrap_or([0.0, 0.0]);
++    let position = clip.pair("ImagePosition", t).unwrap_or(center);
++    let scale = clip
++        .pair("ImageAspectScale", t)
++        .or_else(|| clip.value("ImageScale", None, t).map(|s| [s, s]))
++        .unwrap_or([100.0, 100.0]);
++    let rotation = clip.value("ImageRotation", None, t).unwrap_or(0.0);
++    LayerTransform {
++        map: Affine::keyframe(center, position, [scale[0] / 100.0, scale[1] / 100.0], rotation),
++        opacity: clip.value("Opacity", None, t).map(opacity_256),
++    }
++}
++
+ impl Animation {
+     /// The state of 0-based frame `frame` of the timeline at `index`.
+     pub fn frame_state(&self, file: &ClipFile, index: usize, frame: f64) -> Result<FrameState> {
+@@ -813,10 +912,10 @@ impl Animation {
+             self.timelines.get(index).ok_or_else(|| Error::format(format!("No timeline at index {index}")))?;
+         let t = timeline.ticks(frame);
+         let mut state = FrameState::default();
+-        let mut tracks: HashMap<i64, &Track> = HashMap::new();
++        let mut tracks: HashMap<i64, Vec<&Track>> = HashMap::new();
+         for track in &timeline.tracks {
+             if let Some(id) = track.layer_id {
+-                tracks.insert(id, track);
++                tracks.entry(id).or_default().push(track);
+             }
+         }
+         let mut stack: Vec<&LayerNode> = vec![&file.layers.root];
+@@ -827,7 +926,7 @@ impl Animation {
+                 state.hidden.insert(layer.main_id);
+                 continue;
+             }
+-            let Some(track) = tracks.get(&layer.main_id) else {
++            let Some(layer_tracks) = tracks.get(&layer.main_id) else {
+                 if layer.row.truthy("AnimationFolder") {
+                     // A folder without a track in this timeline shows no cel.
+                     for child in &node.children {
+@@ -837,75 +936,137 @@ impl Animation {
+                 }
+                 continue;
+             };
+-            let Some(clip) = &track.clip else { continue };
+-            for curve in &clip.curves {
+-                for key in &curve.keys {
+-                    if let Interp::Other(name) = &key.interp {
+-                        state.unknown_interp.insert(name.clone());
+-                    }
+-                }
+-            }
+-            match track.kind {
+-                TrackKind::Cels => {
+-                    let cel = clip
+-                        .curve("ImageCelName", None)
+-                        .and_then(|curve| {
+-                            let (_, index) = curve.evaluate(clip.motion_at(t))?;
+-                            curve.keys.get(index?)
+-                        })
+-                        .and_then(|key| key.tag.clone());
+-                    let shown = cel.as_ref().and_then(|name| {
+-                        node.children.iter().rev().find(|c| &c.layer.name == name).map(|c| c.layer.main_id)
+-                    });
+-                    for child in &node.children {
+-                        if Some(child.layer.main_id) != shown {
++            let mut had_cel_track = false;
++            for track in layer_tracks {
++                let Some(clip) = track.clip_at(t) else {
++                    if track.kind == TrackKind::Cels {
++                        had_cel_track = true;
++                        for child in &node.children {
+                             state.hidden.insert(child.layer.main_id);
+                         }
++                        state.cels.insert(layer.main_id, None);
++                    }
++                    continue;
++                };
++                for curve in &clip.curves {
++                    for key in &curve.keys {
++                        if let Interp::Other(name) = &key.interp {
++                            state.unknown_interp.insert(name.clone());
++                        }
+                     }
+-                    state.cels.insert(layer.main_id, shown);
+                 }
+-                TrackKind::Keyframes => {
+-                    if !layer.row.truthy("TimeLineLayerKeyFrameEnabled") {
+-                        continue;
++                match track.kind {
++                    TrackKind::Cels => {
++                        had_cel_track = true;
++                        // A cel track's clip has an active time range.  Its
++                        // ImageCelName curve stays at its last key after the
++                        // end, and `clip_at()` falls back to the first clip
++                        // when a split track has no clip covering `t`; do not
++                        // keep drawing the finished cel during those gaps or
++                        // after the clip ends.
++                        if t < clip.time.0 || t >= clip.time.1 {
++                            for child in &node.children {
++                                state.hidden.insert(child.layer.main_id);
++                            }
++                            state.cels.insert(layer.main_id, None);
++                            continue;
++                        }
++                        let cel = clip
++                            .curve("ImageCelName", None)
++                            .and_then(|curve| {
++                                let (_, index) = curve.evaluate(clip.motion_at(t))?;
++                                curve.keys.get(index?)
++                            })
++                            .and_then(|key| key.tag.clone());
++                        let shown = cel.as_ref().and_then(|name| {
++                            node.children.iter().rev().find(|c| &c.layer.name == name).map(|c| c.layer.main_id)
++                        });
++                        for child in &node.children {
++                            if Some(child.layer.main_id) != shown {
++                                state.hidden.insert(child.layer.main_id);
++                            }
++                        }
++                        state.cels.insert(layer.main_id, shown);
++                        if layer.row.truthy("TimeLineLayerKeyFrameEnabled") && has_keyframe_channels(clip) {
++                            if t < clip.time.0 || t >= clip.time.1 {
++                                state.hidden.insert(layer.main_id);
++                            } else {
++                                state.transforms.insert(layer.main_id, keyframe_transform(clip, t));
++                            }
++                        }
++                    }
++                    TrackKind::Keyframes => {
++                        if !layer.row.truthy("TimeLineLayerKeyFrameEnabled") {
++                            continue;
++                        }
++                        // Outside its clip the layer is not shown (measured
++                        // before the clip; the end is taken as exclusive).
++                        if t < clip.time.0 || t >= clip.time.1 {
++                            state.hidden.insert(layer.main_id);
++                            continue;
++                        }
++                        state.transforms.insert(layer.main_id, keyframe_transform(clip, t));
++                    }
++                    TrackKind::Camera => {
++                        // The 2D camera is active only inside its clip.  After
++                        // the clip ends (or before it starts), do not retain
++                        // the last camera transform: the canvas is shown
++                        // without that camera again.
++                        if t < clip.time.0 || t >= clip.time.1 {
++                            continue;
++                        }
++                        let center =
++                            clip.pair("ImageCenter", t).unwrap_or([self.frame.width / 2.0, self.frame.height / 2.0]);
++                        let position = clip
++                            .pair("ImagePosition", t)
++                            .unwrap_or([self.frame.x + center[0], self.frame.y + center[1]]);
++                        let scale = clip.value("ImageScale", None, t).unwrap_or(100.0) / 100.0;
++                        let rotation = clip.value("ImageRotation", None, t).unwrap_or(0.0);
++                        // Frame coordinates → canvas, then the reference frame's
++                        // own placement undone: canvas → canvas.
++                        let camera = Affine::keyframe(center, position, [scale, scale], rotation);
++                        let reference = Affine([1.0, 0.0, -self.frame.x, 0.0, 1.0, -self.frame.y]);
++                        state.cameras.insert(layer.main_id, camera.then_after(&reference));
++                        if let Some(opacity) = clip.value("Opacity", None, t) {
++                            state.transforms.insert(
++                                layer.main_id,
++                                LayerTransform { map: Affine::IDENTITY, opacity: Some(opacity_256(opacity)) },
++                            );
++                        }
+                     }
+-                    // Outside its clip the layer is not shown (measured
+-                    // before the clip; the end is taken as exclusive).
+-                    if t < clip.time.0 || t >= clip.time.1 {
+-                        state.hidden.insert(layer.main_id);
+-                        continue;
++                    TrackKind::Paper => {}
++                    TrackKind::Other(_) => {
++                        if layer.row.truthy("TimeLineLayerKeyFrameEnabled") && has_keyframe_channels(clip) {
++                            if t < clip.time.0 || t >= clip.time.1 {
++                                state.hidden.insert(layer.main_id);
++                            } else {
++                                state.transforms.insert(layer.main_id, keyframe_transform(clip, t));
++                            }
++                        }
+                     }
+-                    let center = clip.pair("ImageCenter", t).unwrap_or([0.0, 0.0]);
+-                    let position = clip.pair("ImagePosition", t).unwrap_or(center);
+-                    let scale = clip.pair("ImageAspectScale", t).unwrap_or([100.0, 100.0]);
+-                    let rotation = clip.value("ImageRotation", None, t).unwrap_or(0.0);
+-                    state.transforms.insert(
++                }
++                if std::env::var_os("CSPF_TRACE_LAYERS").is_some()
++                    && (layer.row.truthy("TimeLineLayerKeyFrameEnabled")
++                        || matches!(track.kind, TrackKind::Keyframes | TrackKind::Other(_)))
++                {
++                    eprintln!(
++                        "TRACE track id={} name={:?} kind={:?} kf={} has_ch={} time={:?} t={} transform={:?}",
+                         layer.main_id,
+-                        LayerTransform {
+-                            map: Affine::keyframe(center, position, [scale[0] / 100.0, scale[1] / 100.0], rotation),
+-                            opacity: clip.value("Opacity", None, t).map(opacity_256),
+-                        },
++                        layer.name,
++                        track.kind,
++                        layer.row.int("TimeLineLayerKeyFrameEnabled"),
++                        has_keyframe_channels(clip),
++                        clip.time,
++                        t,
++                        state.transforms.get(&layer.main_id),
+                     );
+                 }
+-                TrackKind::Camera => {
+-                    let center =
+-                        clip.pair("ImageCenter", t).unwrap_or([self.frame.width / 2.0, self.frame.height / 2.0]);
+-                    let position =
+-                        clip.pair("ImagePosition", t).unwrap_or([self.frame.x + center[0], self.frame.y + center[1]]);
+-                    let scale = clip.value("ImageScale", None, t).unwrap_or(100.0) / 100.0;
+-                    let rotation = clip.value("ImageRotation", None, t).unwrap_or(0.0);
+-                    // Frame coordinates → canvas, then the reference frame's
+-                    // own placement undone: canvas → canvas.
+-                    let camera = Affine::keyframe(center, position, [scale, scale], rotation);
+-                    let reference = Affine([1.0, 0.0, -self.frame.x, 0.0, 1.0, -self.frame.y]);
+-                    state.cameras.insert(layer.main_id, camera.then_after(&reference));
+-                    if let Some(opacity) = clip.value("Opacity", None, t) {
+-                        state.transforms.insert(
+-                            layer.main_id,
+-                            LayerTransform { map: Affine::IDENTITY, opacity: Some(opacity_256(opacity)) },
+-                        );
+-                    }
++            }
++            if !had_cel_track && layer.row.truthy("AnimationFolder") {
++                for child in &node.children {
++                    state.hidden.insert(child.layer.main_id);
+                 }
+-                TrackKind::Paper | TrackKind::Other(_) => {}
++                state.cels.insert(layer.main_id, None);
+             }
+         }
+         Ok(state)
+@@ -938,6 +1099,9 @@ impl ClipFile {
+         let animation = self.animation()?.ok_or_else(|| Error::format("No animation"))?;
+         let timeline = animation.timeline(timeline_id).ok_or_else(|| Error::format("No timeline"))?;
+         for track in &timeline.tracks {
++            if track.clip.is_none() {
++                continue;
++            }
+             self.edit_mixers(track, |clip| {
+                 for name in ["Start", "End"] {
+                     if let Some(node) = clip.find_mut(&["TimeClip", name])
+@@ -1055,7 +1219,8 @@ impl ClipFile {
+         for (slot, column) in ["TrackActionMixer", "TrackActionMixer2"].iter().enumerate() {
+             let Some((id, document)) = &track.mixers[slot] else { continue };
+             let mut document = document.clone();
+-            edit(document.action_clip_mut().ok_or_else(|| Error::format("No ActionNodeClip"))?)?;
++            let Some(clip_node) = document.action_clip_mut() else { continue };
++            edit(clip_node)?;
+             let bytes = document.to_bytes()?;
+             self.set_external(id, cmt::pack(&bytes)?);
+             let size_column = format!("{column}Size");
+@@ -1287,4 +1452,61 @@ mod tests {
+         assert_eq!(opacity_256(89.84375), 230);
+         assert_eq!(opacity_256(100.0), 256);
+     }
++
++    #[test]
++    fn empty_track_mixer_without_action_node_clip_is_tolerated() {
++        use crate::edit::{NewLayer, new_external_id};
++
++        // A valid CMT document whose General node has no ActionNodeClip child.
++        let mut root = Node::new("celsysdocument", Value::Null);
++        root.children = vec![Node::new("General", Value::Null)];
++        let empty_doc = Document { version: "0110".into(), root };
++        assert!(Clip::from_document_opt(&empty_doc).unwrap().is_none());
++        assert!(Clip::all_from_document(&empty_doc).unwrap().is_empty());
++
++        // Attach a second animation folder with an empty cel track mixer to fixture().
++        let (mut file, _folder1) = fixture();
++        let folder2 = file.add_layer(file.canvas.root_folder, NewLayer::Folder, "empty_anim").unwrap();
++        let cel2 = file.add_layer(folder2, NewLayer::Raster, "hidden_cel").unwrap();
++        let mut green = crate::RgbaImage::new(8, 8);
++        green.fill([0, 255, 0, 255]);
++        file.set_layer_pixels(cel2, &green, (0, 0)).unwrap();
++
++        let uuid2 = file.layers.get(folder2).unwrap().uuid.clone().unwrap().replace('-', "");
++        let uuid2: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&uuid2[2 * i..2 * i + 2], 16).unwrap()).collect();
++        let ext_id = new_external_id();
++        let bytes = empty_doc.to_bytes().unwrap();
++        file.set_external(&ext_id, cmt::pack(&bytes).unwrap());
++
++        let db = file.database();
++        db.execute("UPDATE Layer SET AnimationFolder = 1 WHERE MainId = ?1", (folder2,)).unwrap();
++        db.execute("UPDATE Track SET TrackNextIndex = 2 WHERE MainId = 1", ()).unwrap();
++        db.execute(
++            "INSERT INTO Track(MainId, ItemId, TrackNextIndex, TrackKind, LayerUuidWithTrack, TrackActionMixer2,
++                 TrackActionMixer2Size, TrackLabelFirstIndex)
++             VALUES (2, 1, 0, 2000, ?1, ?2, ?3, 0)",
++            (uuid2, ext_id.as_bytes(), bytes.len() as i64),
++        )
++        .unwrap();
++        file.reload().unwrap();
++
++        let animation = Animation::read(&file).unwrap().unwrap();
++        assert_eq!(animation.timelines[0].tracks.len(), 2);
++        assert!(animation.timelines[0].tracks[1].clip.is_none());
++
++        // The empty cel folder must hide its child cel so the valid track's red/blue cels render cleanly.
++        assert_eq!(shown(&file, 0.0), [255, 0, 0, 255]);
++        assert_eq!(shown(&file, 3.0), [0, 0, 255, 255]);
++    }
++
++    #[test]
++    fn empty_fcurve_without_frame_or_value_is_tolerated() {
++        let mut node = Node::new("FCurve", Value::Null);
++        node.attributes.push(("Type".into(), "ImagePosition".into()));
++        node.attributes.push(("Axis".into(), "X".into()));
++        let parsed = Curve::from_node(&node).unwrap();
++        assert_eq!(parsed.kind, "ImagePosition");
++        assert_eq!(parsed.axis.as_deref(), Some("X"));
++        assert!(parsed.keys.is_empty());
++    }
+ }
+diff --git a/crates/csp-format/src/cmt.rs b/crates/csp-format/src/cmt.rs
+index 5c08907..aa5df35 100644
+--- a/crates/csp-format/src/cmt.rs
++++ b/crates/csp-format/src/cmt.rs
+@@ -375,6 +375,15 @@ impl Document {
+         self.root.find(&["General", "ActionNodeClip"])
+     }
+ 
++    /// All `ActionNodeClip` nodes of a track mixer (empty for unassigned/empty
++    /// tracks, multiple when a track has split clips).
++    pub fn action_clips(&self) -> Vec<&Node> {
++        self.root
++            .child("General")
++            .map(|general| general.children.iter().filter(|n| n.name == "ActionNodeClip").collect())
++            .unwrap_or_default()
++    }
++
+     /// The `ActionNodeClip` node of a track mixer, mutably.
+     pub fn action_clip_mut(&mut self) -> Option<&mut Node> {
+         self.root.find_mut(&["General", "ActionNodeClip"])
+diff --git a/crates/csp-format/src/model.rs b/crates/csp-format/src/model.rs
+index 8404e57..d4c36ce 100644
+--- a/crates/csp-format/src/model.rs
++++ b/crates/csp-format/src/model.rs
+@@ -351,6 +351,12 @@ fn classify(row: &Row, main_id: i64, layer_type: i64, folder: i64, vector_layers
+     if layer_type == 0 && row.is_set("VectorNormalStrokeIndex") {
+         return LayerKind::Vector;
+     }
++    // A raster layer whose pixels were moved into `TimeLineOriginalMipmap`
++    // (keyframed layer or raster inside a keyframed folder) can have
++    // `LayerType == 0` while still holding raster pixels.
++    if layer_type == 0 && row.int("TimeLineOriginalMipmap") != 0 {
++        return LayerKind::Raster;
++    }
+     LayerKind::Other
+ }
+ 
+@@ -373,6 +379,11 @@ mod tests {
+         let raster = row(&[("VectorNormalStrokeIndex", Value::Null)]);
+         assert_eq!(classify(&raster, 5, 1, 0, &none), LayerKind::Raster);
+         assert_eq!(classify(&raster, 5, 0, 0, &none), LayerKind::Other);
++        let keyframed = row(&[
++            ("VectorNormalStrokeIndex", Value::Null),
++            ("TimeLineOriginalMipmap", Value::Integer(42)),
++        ]);
++        assert_eq!(classify(&keyframed, 5, 0, 0, &none), LayerKind::Raster);
+     }
+ }
+ 
+diff --git a/crates/csp-format/src/render.rs b/crates/csp-format/src/render.rs
+index 0dde7d8..07d66e8 100644
+--- a/crates/csp-format/src/render.rs
++++ b/crates/csp-format/src/render.rs
+@@ -20,7 +20,12 @@
+ //! from `TimeLineOriginalMipmap`). Light-table reference layers are never
+ //! drawn.
+ 
+-use std::collections::BTreeMap;
++use std::cell::{Cell, RefCell};
++use std::collections::{BTreeMap, HashMap};
++use std::rc::Rc;
++use std::sync::OnceLock;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::Instant;
+ 
+ use crate::animation::{Affine, Animation, FrameState, LAYER_TYPE_LIGHT_TABLE};
+ use crate::clip::ClipFile;
+@@ -38,6 +43,42 @@ use crate::stroke::{
+ use crate::text::read_blocks;
+ use crate::tone::Tone;
+ 
++// Opt-in renderer profiling (`CSPF_PROFILE_RENDER=1`).  Disabled runs only
++// pay a relaxed atomic increment, and the compiler can inline these helpers.
++const PROF_NS: usize = 14;
++static PROF_TIME: [AtomicU64; PROF_NS] = [const { AtomicU64::new(0) }; PROF_NS];
++static PROF_COUNT: [AtomicU64; PROF_NS] = [const { AtomicU64::new(0) }; PROF_NS];
++
++fn prof_on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("CSPF_PROFILE_RENDER").is_some())
++}
++
++fn prof_add(slot: usize, since: Instant) {
++    if prof_on() {
++        PROF_TIME[slot].fetch_add(since.elapsed().as_nanos() as u64, Ordering::Relaxed);
++    }
++}
++
++fn prof_count(slot: usize) {
++    if prof_on() {
++        PROF_COUNT[slot].fetch_add(1, Ordering::Relaxed);
++    }
++}
++
++/// Aggregate renderer time/counters when profiling was enabled, else empty.
++pub fn profile_summary() -> String {
++    if !prof_on() {
++        return String::new();
++    }
++    let ms = |i: usize| PROF_TIME[i].load(Ordering::Relaxed) as f64 / 1_000_000.0;
++    let count = |i: usize| PROF_COUNT[i].load(Ordering::Relaxed);
++    format!(
++        "PROFILE_RENDER kf_decode_ms={:.1} kf_sample_ms={:.1} pixels_total_ms={:.1} pixels_decode_ms={:.1} place_ms={:.1} warp_ms={:.1} fx_ms={:.1} kf_hits={} kf_misses={} px_hits={} px_misses={} fx_hits={} fx_misses={}",
++        ms(0), ms(1), ms(2), ms(3), ms(10), ms(4), ms(11), count(5), count(6), count(7), count(8), count(12), count(13)
++    )
++}
++
+ /// Blending modes, numbered as in `LayerComposite`.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+ #[non_exhaustive]
+@@ -334,10 +375,33 @@ impl Buffer {
+     }
+ 
+     fn composite_with(&mut self, source: &Buffer, mode: BlendMode, coverage: impl Fn(usize) -> f32, atop: bool) {
++        if !atop && mode == BlendMode::Normal {
++            for i in 0..self.data.len() {
++                let s = source.data[i];
++                if s[3] <= 0.0 {
++                    continue;
++                }
++                let k = coverage(i);
++                if k <= 0.0 {
++                    continue;
++                }
++                let sa = s[3] * k;
++                let inv = 1.0 - sa;
++                let b = &mut self.data[i];
++                b[0] = s[0] * k + b[0] * inv;
++                b[1] = s[1] * k + b[1] * inv;
++                b[2] = s[2] * k + b[2] * inv;
++                b[3] = sa + b[3] * inv;
++            }
++            return;
++        }
+         for i in 0..self.data.len() {
+             let s = source.data[i];
++            if s[3] <= 0.0 {
++                continue;
++            }
+             let k = coverage(i);
+-            if k <= 0.0 || s[3] <= 0.0 {
++            if k <= 0.0 {
+                 continue;
+             }
+             let sa = s[3] * k;
+@@ -378,14 +442,60 @@ pub struct RenderOptions {
+     /// CSP's half-size levels round down at each step, so a quarter-size
+     /// image can be a pixel larger than `size × 0.25` rounded down.
+     pub size: Option<(u32, u32)>,
++    /// Optional canvas-space viewport `(x, y, width, height)`.  When set, the
++    /// renderer maps only this rectangle to the output instead of compositing
++    /// the whole (possibly enormous) canvas and cropping afterwards.
++    pub viewport: Option<(f64, f64, f64, f64)>,
++    /// Fast interactive proxy mode: skip expensive full-resolution layer
++    /// effects (tone/border) whose contribution is negligible at preview size.
++    pub fast: bool,
+ }
+ 
+ impl Default for RenderOptions {
+     fn default() -> Self {
+-        RenderOptions { scale: 1.0, size: None }
++        RenderOptions { scale: 1.0, size: None, viewport: None, fast: false }
+     }
+ }
+ 
++/// Reusable per-layer textures for rendering many frames of one file at the
++/// same [`RenderOptions`].  Decoding and downscaling a layer is expensive;
++/// `cspf frames` otherwise repeats it for every frame.  A cache is only valid
++/// while the `ClipFile` it was filled from is unchanged and the options stay
++/// the same.
++#[derive(Debug, Clone)]
++struct CachedKeyframed {
++    image: Rc<RgbaImage>,
++    trim_x: u32,
++    trim_y: u32,
++    scale_x: f64,
++    scale_y: f64,
++    using_original: bool,
++    full_w: u32,
++    full_h: u32,
++}
++
++#[derive(Debug, Clone)]
++struct CachedEffect {
++    image: Rc<RgbaImage>,
++    origin: (i64, i64),
++    masked: bool,
++}
++
++enum KeyframedResult {
++    NoPixels,
++    Empty,
++    Drawn(Buffer),
++}
++
++#[derive(Debug, Default)]
++pub struct RenderCache {
++    rgba: RefCell<HashMap<(i64, u32), Rc<RgbaImage>>>,
++    keyframed: RefCell<HashMap<(i64, u64), Option<CachedKeyframed>>>,
++    keyframed_bytes: Cell<usize>,
++    effects: RefCell<HashMap<(i64, u64), CachedEffect>>,
++    effects_bytes: Cell<usize>,
++}
++
+ /// What the renderer did, by layer count.
+ #[derive(Debug, Clone, Default, serde::Serialize)]
+ pub struct RenderReport {
+@@ -434,10 +544,14 @@ pub struct RenderReport {
+ struct Renderer<'a> {
+     file: &'a ClipFile,
+     scale: f64,
++    fast: bool,
++    view_x: i64,
++    view_y: i64,
+     width: usize,
+     height: usize,
+     report: RenderReport,
+     frame: &'a FrameState,
++    cache: Option<&'a RenderCache>,
+     /// Inside a 2D camera folder: output canvas position → the canvas
+     /// position shown there. Pixel layers are then sampled once through
+     /// the camera (and their keyframe transform).
+@@ -467,19 +581,60 @@ pub fn render(file: &ClipFile, options: RenderOptions) -> Result<(RgbaImage, Ren
+ /// [`Animation::frame_state`]). Crop to [`Animation::frame`] for what an
+ /// image-sequence export shows.
+ pub fn render_frame(file: &ClipFile, frame: &FrameState, options: RenderOptions) -> Result<(RgbaImage, RenderReport)> {
++    render_frame_impl(file, frame, options, None)
++}
++
++/// [`render_frame`] reusing decoded layer textures in `cache`.  Pass the same
++/// cache for consecutive frames of one `ClipFile` and the same options; this
++/// avoids inflating and downscaling unchanged layers once per frame.
++pub fn render_frame_cached(
++    file: &ClipFile,
++    frame: &FrameState,
++    options: RenderOptions,
++    cache: &RenderCache,
++) -> Result<(RgbaImage, RenderReport)> {
++    render_frame_impl(file, frame, options, Some(cache))
++}
++
++fn render_frame_impl(
++    file: &ClipFile,
++    frame: &FrameState,
++    options: RenderOptions,
++    cache: Option<&RenderCache>,
++) -> Result<(RgbaImage, RenderReport)> {
+     let scale = options.scale.clamp(1e-3, 1.0);
+     let canvas = &file.canvas;
+     if canvas.width_px as u64 * canvas.height_px as u64 > MAX_PIXELS {
+         bail!("A canvas of {}×{} pixels is too large to draw", canvas.width_px, canvas.height_px);
+     }
+-    let (width, height) = match options.size {
+-        Some((width, height)) => (width.max(1) as usize, height.max(1) as usize),
+-        None => (
++    let (view_x, view_y) = options
++        .viewport
++        .map(|(x, y, _, _)| ((x * scale).round() as i64, (y * scale).round() as i64))
++        .unwrap_or((0, 0));
++    let (width, height) = match (options.size, options.viewport) {
++        (Some((width, height)), _) => (width.max(1) as usize, height.max(1) as usize),
++        (None, Some((_, _, view_w, view_h))) => (
++            ((view_w * scale).round() as u32).max(1) as usize,
++            ((view_h * scale).round() as u32).max(1) as usize,
++        ),
++        (None, None) => (
+             ((file.canvas.width_px as f64 * scale).floor() as usize).max(1),
+             ((file.canvas.height_px as f64 * scale).floor() as usize).max(1),
+         ),
+     };
+-    let mut renderer = Renderer { file, scale, width, height, report: RenderReport::default(), frame, camera: None };
++    let mut renderer = Renderer {
++        file,
++        scale,
++        fast: options.fast,
++        view_x,
++        view_y,
++        width,
++        height,
++        report: RenderReport::default(),
++        frame,
++        cache,
++        camera: None,
++    };
+     let mut canvas = Buffer::new(width, height)?;
+     renderer.children(&file.layers.root, &mut canvas)?;
+     let mut report = renderer.report;
+@@ -492,7 +647,7 @@ pub fn render_frame(file: &ClipFile, frame: &FrameState, options: RenderOptions)
+ pub fn render_like_preview(file: &ClipFile) -> Result<Option<(RgbaImage, RenderReport, RgbaImage)>> {
+     let Some(preview) = file.preview()? else { return Ok(None) };
+     let scale = preview.width as f64 / file.canvas.width_px.max(1) as f64;
+-    let (mut image, report) = render(file, RenderOptions { scale, size: Some((preview.width, preview.height)) })?;
++    let (mut image, report) = render(file, RenderOptions { scale, size: Some((preview.width, preview.height)), ..Default::default() })?;
+     if (image.width, image.height) != (preview.width, preview.height) {
+         image = resample(&image, preview.width, preview.height);
+     }
+@@ -534,10 +689,18 @@ impl Renderer<'_> {
+             {
+                 done.flush(target);
+             }
+-            if !layer.visible
+-                || layer.layer_type == LAYER_TYPE_LIGHT_TABLE
+-                || self.frame.hidden.contains(&layer.main_id)
+-            {
++            let hidden_by_frame = self.frame.hidden.contains(&layer.main_id);
++            if !layer.visible || layer.layer_type == LAYER_TYPE_LIGHT_TABLE || hidden_by_frame {
++                if std::env::var_os("CSPF_TRACE_LAYERS").is_some() {
++                    eprintln!(
++                        "TRACE hidden id={} name={:?} kind={:?} visible={} in_frame_hidden={}",
++                        layer.main_id,
++                        layer.name,
++                        layer.kind,
++                        layer.visible,
++                        hidden_by_frame
++                    );
++                }
+                 self.report.hidden += 1;
+                 if !layer.clipping {
+                     group = Some(Group::Empty);
+@@ -569,6 +732,9 @@ impl Renderer<'_> {
+                 }
+             }
+             self.report.drawn += 1;
++            if std::env::var_os("CSPF_TRACE_LAYERS").is_some() {
++                eprintln!("TRACE drawn id={} name={:?} kind={:?}", layer.main_id, layer.name, layer.kind);
++            }
+             if !layer.clipping {
+                 group = Some(match content.mode {
+                     Some(mode) => Group::Isolated { buffer: content.buffer, mode, coverage },
+@@ -620,6 +786,14 @@ impl Renderer<'_> {
+     /// `mode` None means pass-through (the buffer already includes the backdrop).
+     fn content(&mut self, node: &LayerNode, backdrop: &Buffer) -> Result<Option<Content>> {
+         let layer = &node.layer;
++        if (self.view_x != 0 || self.view_y != 0)
++            && matches!(
++                layer.kind,
++                LayerKind::Gradient | LayerKind::Correction | LayerKind::Text | LayerKind::ImageMaterial | LayerKind::Vector
++            )
++        {
++            bail!("fast viewport rendering does not support {:?} layers; rerun without --fast", layer.kind);
++        }
+         *self.report.blend_modes.entry(layer.blend).or_default() += 1;
+         let mode = BlendMode::from_code(layer.blend).unwrap_or_else(|| {
+             *self.report.unknown_blend.entry(layer.blend).or_default() += 1;
+@@ -635,17 +809,81 @@ impl Renderer<'_> {
+                 // twice); with layer masks inside, the composite is warped.
+                 let mode = if mode == BlendMode::PassThrough { BlendMode::Normal } else { mode };
+                 let mut masks = false;
+-                node.walk(0, &mut |n, _| masks |= n.layer.mask_enabled && n.layer.has_mask());
+-                let mut buffer = Buffer::new(self.width, self.height)?;
+-                if masks {
+-                    self.children(node, &mut buffer)?;
+-                    buffer = self.warp_buffer(&buffer, &camera)?;
++                node.walk(0, &mut |n, _| {
++                    masks |= n.layer.mask_enabled
++                        && (n.layer.has_mask() || n.layer.row.int("TimeLineOriginalMaskMipmap") != 0);
++                });
++                let buffer = if masks {
++                    let prev = (self.view_x, self.view_y, self.width, self.height);
++                    let (svx, svy, sw, sh) = self.source_viewport_for(&camera);
++                    let mut src_buffer = Buffer::new(sw, sh)?;
++                    self.view_x = svx;
++                    self.view_y = svy;
++                    self.width = sw;
++                    self.height = sh;
++                    let result = self.children(node, &mut src_buffer);
++                    self.view_x = prev.0;
++                    self.view_y = prev.1;
++                    self.width = prev.2;
++                    self.height = prev.3;
++                    result?;
++                    self.warp_buffer_from(&src_buffer, svx, svy, &camera)?
+                 } else {
++                    let mut buffer = Buffer::new(self.width, self.height)?;
+                     self.camera = Some(camera);
+                     let result = self.children(node, &mut buffer);
+                     self.camera = None;
+                     result?;
+-                }
++                    buffer
++                };
++                return Ok(Some(Content { buffer, mode: Some(mode), masked: false }));
++            }
++            if let Some(transform) = self.frame.transforms.get(&layer.main_id).copied()
++                && transform.map != Affine::IDENTITY
++            {
++                let mode = if mode == BlendMode::PassThrough { BlendMode::Normal } else { mode };
++                let Some(inv) = transform.map.inverse() else {
++                    return Ok(Some(Content {
++                        buffer: Buffer::new(self.width, self.height)?,
++                        mode: Some(mode),
++                        masked: false,
++                    }));
++                };
++                let prev_camera = self.camera;
++                let combined = match prev_camera {
++                    Some(prev) => inv.then_after(&prev),
++                    None => inv,
++                };
++                let mut masks = false;
++                node.walk(0, &mut |n, _| {
++                    masks |= n.layer.mask_enabled
++                        && (n.layer.has_mask() || n.layer.row.int("TimeLineOriginalMaskMipmap") != 0);
++                });
++                let buffer = if masks {
++                    let prev = (self.view_x, self.view_y, self.width, self.height);
++                    let (svx, svy, sw, sh) = self.source_viewport_for(&combined);
++                    let mut src_buffer = Buffer::new(sw, sh)?;
++                    self.view_x = svx;
++                    self.view_y = svy;
++                    self.width = sw;
++                    self.height = sh;
++                    self.camera = None;
++                    let result = self.children(node, &mut src_buffer);
++                    self.view_x = prev.0;
++                    self.view_y = prev.1;
++                    self.width = prev.2;
++                    self.height = prev.3;
++                    self.camera = prev_camera;
++                    result?;
++                    self.warp_buffer_from(&src_buffer, svx, svy, &combined)?
++                } else {
++                    let mut buffer = Buffer::new(self.width, self.height)?;
++                    self.camera = Some(combined);
++                    let result = self.children(node, &mut buffer);
++                    self.camera = prev_camera;
++                    result?;
++                    buffer
++                };
+                 return Ok(Some(Content { buffer, mode: Some(mode), masked: false }));
+             }
+             // Pass-through (30) folders blend their children with what is
+@@ -724,23 +962,50 @@ impl Renderer<'_> {
+         }
+         if let Some(camera) = self.camera {
+             let transform = self.frame.transforms.get(&layer.main_id).map(|t| t.map);
+-            let plain = layer.kind == LayerKind::Raster && !self.effects(layer).any() && layer_colors(layer).is_none();
++            let plain = matches!(layer.kind, LayerKind::Raster | LayerKind::Other)
++                && !self.effects(layer).any()
++                && layer_colors(layer).is_none();
+             if transform.is_some() || plain {
+                 let map = transform.unwrap_or(Affine::IDENTITY);
+-                if let Some(buffer) = self.keyframed(layer, &map, Some(&camera))? {
+-                    return Ok(Some(Content { buffer, mode: Some(mode), masked: false }));
++                match self.keyframed(layer, &map, Some(&camera))? {
++                    KeyframedResult::Drawn(buffer) => {
++                        return Ok(Some(Content { buffer, mode: Some(mode), masked: false }));
++                    }
++                    KeyframedResult::Empty => return Ok(None),
++                    KeyframedResult::NoPixels => {}
+                 }
+             }
+             // Other layers are drawn as usual and then seen through the camera.
++            // Expand/shift the source viewport to the region actually sampled by
++            // `camera`, so moving/zooming cameras never clip non-plain layers
++            // (such as EffectEdge outlines or recolored layers) against the
++            // static reference frame and leave white borders.
++            let prev = (self.view_x, self.view_y, self.width, self.height);
++            let (svx, svy, sw, sh) = self.source_viewport_for(&camera);
++            let src_backdrop = if (svx, svy, sw, sh) == prev { None } else { Some(Buffer::new(sw, sh)?) };
++            self.view_x = svx;
++            self.view_y = svy;
++            self.width = sw;
++            self.height = sh;
+             self.camera = None;
+-            let content = self.content(node, backdrop);
++            let content = self.content(node, src_backdrop.as_ref().unwrap_or(backdrop));
++            self.view_x = prev.0;
++            self.view_y = prev.1;
++            self.width = prev.2;
++            self.height = prev.3;
+             self.camera = Some(camera);
+-            return content?.map(|c| Ok(Content { buffer: self.warp_buffer(&c.buffer, &camera)?, ..c })).transpose();
++            return content?
++                .map(|c| Ok(Content { buffer: self.warp_buffer_from(&c.buffer, svx, svy, &camera)?, ..c }))
++                .transpose();
+         }
+-        if let Some(transform) = self.frame.transforms.get(&layer.main_id)
+-            && let Some(buffer) = self.keyframed(layer, &transform.map, None)?
+-        {
+-            return Ok(Some(Content { buffer, mode: Some(mode), masked: false }));
++        if let Some(transform) = self.frame.transforms.get(&layer.main_id) {
++            match self.keyframed(layer, &transform.map, None)? {
++                KeyframedResult::Drawn(buffer) => {
++                    return Ok(Some(Content { buffer, mode: Some(mode), masked: false }));
++                }
++                KeyframedResult::Empty => return Ok(None),
++                KeyframedResult::NoPixels => {}
++            }
+         }
+         let effects = self.effects(layer);
+         if let Some((buffer, masked)) = self.pixels(layer, &effects)? {
+@@ -805,6 +1070,20 @@ impl Renderer<'_> {
+             };
+             return Ok(Some(Content { buffer, mode: Some(mode), masked }));
+         }
++        if std::env::var_os("CSPF_TRACE_LAYERS").is_some() {
++            eprintln!(
++                "TRACE without_pixels id={} name={:?} kind={:?} type={} render_mip={} orig_mip={} kf={} link={:?} special={}",
++                layer.main_id,
++                layer.name,
++                layer.kind,
++                layer.layer_type,
++                layer.render_mipmap,
++                layer.row.int("TimeLineOriginalMipmap"),
++                layer.row.int("TimeLineLayerKeyFrameEnabled"),
++                layer.row.text("LinkLayerUUID"),
++                layer.row.int("SpecialRenderType"),
++            );
++        }
+         *self.report.without_pixels.entry(layer.kind.name().to_owned()).or_default() += 1;
+         Ok(None)
+     }
+@@ -978,129 +1257,571 @@ impl Renderer<'_> {
+     /// placed at the layer's pixel origin) moved by `map` (original canvas
+     /// position → canvas position), sampled bilinearly, and through a
+     /// camera (output position → canvas position) when given.
+-    fn keyframed(&self, layer: &Layer, map: &Affine, camera: Option<&Affine>) -> Result<Option<Buffer>> {
+-        let original = layer.row.int("TimeLineOriginalMipmap");
+-        let keyframed = layer.row.truthy("TimeLineLayerKeyFrameEnabled") && original != 0;
+-        let mipmap = if keyframed { original } else { layer.render_mipmap };
+-        let Some(offscreen) = self.file.mipmap_base(mipmap)? else { return Ok(None) };
+-        if offscreen.data.is_none() {
+-            return Ok(None);
+-        }
+-        let Some(mut inverse) = map.inverse() else { return Ok(Some(Buffer::new(self.width, self.height)?)) };
++    fn keyframed(&self, layer: &Layer, map: &Affine, camera: Option<&Affine>) -> Result<KeyframedResult> {
++        let Some(mut inverse) = map.inverse() else { return Ok(KeyframedResult::Empty) };
+         if let Some(camera) = camera {
+             inverse = inverse.then_after(camera);
+         }
+-        let image = offscreen.to_rgba()?;
+-        let origin = layer.pixel_origin();
+-        let (w, h) = (image.width as usize, image.height as usize);
+-        let fetch = |x: usize, y: usize| {
+-            let p = image.pixel(x as u32, y as u32);
+-            let a = p[3] as f32 / 255.0;
+-            [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a]
++        let cache_key = (layer.main_id, self.scale.to_bits());
++        let t_load = Instant::now();
++        let cached_entry = self.cache.and_then(|cache| cache.keyframed.borrow().get(&cache_key).cloned());
++        if self.cache.is_some() {
++            if cached_entry.is_some() {
++                prof_count(5);
++            } else {
++                prof_count(6);
++            }
++        }
++        let entry = match cached_entry {
++            Some(Some(entry)) => entry,
++            Some(None) => {
++                prof_add(0, t_load);
++                return Ok(KeyframedResult::NoPixels);
++            }
++            None => {
++                let original = layer.row.int("TimeLineOriginalMipmap");
++                let keyframed = layer.row.truthy("TimeLineLayerKeyFrameEnabled") && original != 0;
++                let (primary, secondary) = if keyframed {
++                    (original, layer.render_mipmap)
++                } else {
++                    (layer.render_mipmap, original)
++                };
++                let mut using_original = keyframed;
++                // Prefer a stored mipmap level >= self.scale when available
++                // (avoids inflating 100% full-resolution zlib blocks on huge
++                // canvases); falls back to level 0 automatically when absent.
++                let read_mip = |mip: i64| -> Result<Option<(Offscreen, f64)>> {
++                    if mip == 0 {
++                        return Ok(None);
++                    }
++                    if let Some((off, lvl_scale)) = self.level(mip, self.scale)?
++                        && off.data.is_some()
++                    {
++                        return Ok(Some((off, lvl_scale)));
++                    }
++                    if let Some(off) = self.file.mipmap_base(mip)?
++                        && off.data.is_some()
++                    {
++                        return Ok(Some((off, 1.0)));
++                    }
++                    Ok(None)
++                };
++                let Some((offscreen, level_scale)) = (if let Some(found) = read_mip(primary)? {
++                    Some(found)
++                } else if secondary != primary {
++                    using_original = secondary == original;
++                    read_mip(secondary)?
++                } else {
++                    None
++                }) else {
++                    if let Some(cache) = self.cache {
++                        cache.keyframed.borrow_mut().insert(cache_key, None);
++                    }
++                    prof_add(0, t_load);
++                    return Ok(KeyframedResult::NoPixels);
++                };
++                let reduction = exact_halvings(self.scale / level_scale);
++                let decoded = if reduction > 0 {
++                    offscreen.to_rgba_halved(reduction)?
++                } else {
++                    offscreen.to_rgba()?
++                };
++                let (src_w, src_h) = (decoded.width, decoded.height);
++                let (full_w, full_h) = if (level_scale - 1.0).abs() < 1e-6 {
++                    (offscreen.parameter.width, offscreen.parameter.height)
++                } else {
++                    (
++                        (offscreen.parameter.width as f64 / level_scale).round().max(1.0) as u32,
++                        (offscreen.parameter.height as f64 / level_scale).round().max(1.0) as u32,
++                    )
++                };
++                let (scale_x, scale_y) = if (level_scale - 1.0).abs() < 1e-6 {
++                    (src_w as f64 / full_w.max(1) as f64, src_h as f64 / full_h.max(1) as f64)
++                } else {
++                    let eff = if reduction > 0 { level_scale / 2f64.powi(reduction as i32) } else { level_scale };
++                    (eff, eff)
++                };
++                let (trimmed, trim_x, trim_y) = trim_transparent(&decoded);
++                let entry = CachedKeyframed {
++                    image: Rc::new(trimmed),
++                    trim_x,
++                    trim_y,
++                    scale_x,
++                    scale_y,
++                    using_original,
++                    full_w,
++                    full_h,
++                };
++                if let Some(cache) = self.cache {
++                    let bytes = entry.image.pixels.len();
++                    let used = cache.keyframed_bytes.get();
++                    if bytes <= 64 * 1024 * 1024 && used.saturating_add(bytes) <= 512 * 1024 * 1024 {
++                        cache.keyframed.borrow_mut().insert(cache_key, Some(entry.clone()));
++                        cache.keyframed_bytes.set(used + bytes);
++                    }
++                }
++                entry
++            }
++        };
++        prof_add(0, t_load);
++
++        let (tw, th) = (entry.image.width as usize, entry.image.height as usize);
++        if tw == 0 || th == 0 {
++            return Ok(KeyframedResult::Empty);
++        }
++        let origin = if entry.using_original { original_pixel_origin(layer) } else { layer.pixel_origin() };
++        if std::env::var_os("CSPF_TRACE_LAYERS").is_some() && entry.using_original {
++            eprintln!(
++                "TRACE keyframed_orig id={} name={:?} origin={:?} layer_off={:?} render_off={:?} orig_off=({:?},{:?}) full=({}x{}) trim=({},{},{}x{}) map={:?} cam={:?}",
++                layer.main_id,
++                layer.name,
++                origin,
++                layer.offset,
++                layer.render_offset,
++                layer.row.opt_int("TimeLineRenderOriginalOffsetX"),
++                layer.row.opt_int("TimeLineRenderOriginalOffsetY"),
++                entry.full_w,
++                entry.full_h,
++                entry.trim_x,
++                entry.trim_y,
++                tw,
++                th,
++                map,
++                camera,
++            );
++        }
++
++        // Tight output-viewport bounding box culling using the trimmed image.
++        let (x_start, x_end, y_start, y_end) = if let Some(forward) = inverse.inverse() {
++            let lx0 = origin.0 as f64 + (entry.trim_x as f64 - 1.0) / entry.scale_x;
++            let lx1 = origin.0 as f64 + ((entry.trim_x as usize + tw) as f64 + 1.0) / entry.scale_x;
++            let ly0 = origin.1 as f64 + (entry.trim_y as f64 - 1.0) / entry.scale_y;
++            let ly1 = origin.1 as f64 + ((entry.trim_y as usize + th) as f64 + 1.0) / entry.scale_y;
++            let corners = [
++                forward.apply((lx0, ly0)),
++                forward.apply((lx1, ly0)),
++                forward.apply((lx0, ly1)),
++                forward.apply((lx1, ly1)),
++            ];
++            let mut min_x = f64::INFINITY;
++            let mut min_y = f64::INFINITY;
++            let mut max_x = f64::NEG_INFINITY;
++            let mut max_y = f64::NEG_INFINITY;
++            for (cx, cy) in corners {
++                let ox = cx * self.scale - self.view_x as f64;
++                let oy = cy * self.scale - self.view_y as f64;
++                min_x = min_x.min(ox);
++                min_y = min_y.min(oy);
++                max_x = max_x.max(ox);
++                max_y = max_y.max(oy);
++            }
++            let xs = (min_x.floor() as i64 - 1).clamp(0, self.width as i64) as usize;
++            let xe = (max_x.ceil() as i64 + 1).clamp(0, self.width as i64) as usize;
++            let ys = (min_y.floor() as i64 - 1).clamp(0, self.height as i64) as usize;
++            let ye = (max_y.ceil() as i64 + 1).clamp(0, self.height as i64) as usize;
++            if xs >= xe || ys >= ye {
++                return Ok(KeyframedResult::Empty);
++            }
++            (xs, xe, ys, ye)
++        } else {
++            (0, self.width, 0, self.height)
+         };
++
+         let mut buffer = Buffer::new(self.width, self.height)?;
+-        for y in 0..self.height {
+-            for x in 0..self.width {
+-                let canvas = ((x as f64 + 0.5) / self.scale, (y as f64 + 0.5) / self.scale);
+-                let (sx, sy) = inverse.apply(canvas);
+-                let (sx, sy) = (sx - origin.0 as f64 - 0.5, sy - origin.1 as f64 - 0.5);
+-                buffer.data[y * self.width + x] = bilinear(w, h, &fetch, sx, sy);
++        let t_sample = Instant::now();
++        let [a, b, _, d, e, _] = inverse.0;
++        let inv_scale = 1.0 / self.scale;
++        let cx0 = (self.view_x as f64 + 0.5) * inv_scale;
++        let cy0 = (self.view_y as f64 + 0.5) * inv_scale;
++        let (lx0, ly0) = inverse.apply((cx0, cy0));
++        let u00 = (lx0 - origin.0 as f64) * entry.scale_x - 0.5 - entry.trim_x as f64;
++        let v00 = (ly0 - origin.1 as f64) * entry.scale_y - 0.5 - entry.trim_y as f64;
++        let du_dx = a * inv_scale * entry.scale_x;
++        let du_dy = b * inv_scale * entry.scale_x;
++        let dv_dx = d * inv_scale * entry.scale_y;
++        let dv_dy = e * inv_scale * entry.scale_y;
++
++        let pixels = &entry.image.pixels;
++        let tw_i = tw as isize;
++        let th_i = th as isize;
++        let inv255 = 1.0f32 / 255.0;
++        for y in y_start..y_end {
++            let yf = y as f64;
++            let mut u = u00 + x_start as f64 * du_dx + yf * du_dy;
++            let mut v = v00 + x_start as f64 * dv_dx + yf * dv_dy;
++            let row_off = y * self.width;
++            for x in x_start..x_end {
++                let x0 = u.floor() as isize;
++                let y0 = v.floor() as isize;
++                if x0 >= -1 && y0 >= -1 && x0 < tw_i && y0 < th_i {
++                    let fx = (u - x0 as f64) as f32;
++                    let fy = (v - y0 as f64) as f32;
++                    let mut out = [0.0f32; 4];
++                    let wy0 = 1.0 - fy;
++                    let wy1 = fy;
++                    let wx0 = 1.0 - fx;
++                    let wx1 = fx;
++                    for (dy, wy) in [(0isize, wy0), (1isize, wy1)] {
++                        let py = y0 + dy;
++                        if py < 0 || py >= th_i {
++                            continue;
++                        }
++                        let py_off = py as usize * tw;
++                        for (dx, wx) in [(0isize, wx0), (1isize, wx1)] {
++                            let px = x0 + dx;
++                            if px < 0 || px >= tw_i {
++                                continue;
++                            }
++                            let idx = (py_off + px as usize) * 4;
++                            let a_u8 = pixels[idx + 3];
++                            if a_u8 == 0 {
++                                continue;
++                            }
++                            let w = wx * wy;
++                            let af = a_u8 as f32 * inv255;
++                            let wf = w * af * inv255;
++                            out[0] += pixels[idx] as f32 * wf;
++                            out[1] += pixels[idx + 1] as f32 * wf;
++                            out[2] += pixels[idx + 2] as f32 * wf;
++                            out[3] += af * w;
++                        }
++                    }
++                    buffer.data[row_off + x] = out;
++                }
++                u += du_dx;
++                v += dv_dx;
+             }
+         }
+-        Ok(Some(buffer))
++        prof_add(1, t_sample);
++        Ok(KeyframedResult::Drawn(buffer))
+     }
+ 
+-    /// `buffer` seen through a camera: each output position shows the
+-    /// buffer at `map(position)` (canvas coordinates), sampled bilinearly.
+-    fn warp_buffer(&self, buffer: &Buffer, map: &Affine) -> Result<Buffer> {
++    /// Scaled source viewport `(view_x, view_y, width, height)` required to
++    /// cover every pixel sampled by `warp_buffer_from(..., map)` for the
++    /// current output viewport.
++    fn source_viewport_for(&self, map: &Affine) -> (i64, i64, usize, usize) {
++        let x0 = self.view_x as f64 / self.scale;
++        let y0 = self.view_y as f64 / self.scale;
++        let x1 = (self.view_x + self.width as i64) as f64 / self.scale;
++        let y1 = (self.view_y + self.height as i64) as f64 / self.scale;
++        let corners = [map.apply((x0, y0)), map.apply((x1, y0)), map.apply((x0, y1)), map.apply((x1, y1))];
++        let mut min_x = f64::INFINITY;
++        let mut min_y = f64::INFINITY;
++        let mut max_x = f64::NEG_INFINITY;
++        let mut max_y = f64::NEG_INFINITY;
++        for (cx, cy) in corners {
++            let sx = cx * self.scale;
++            let sy = cy * self.scale;
++            min_x = min_x.min(sx);
++            min_y = min_y.min(sy);
++            max_x = max_x.max(sx);
++            max_y = max_y.max(sy);
++        }
++        // 2-pixel safety margin for bilinear sampling and rounding.
++        let vx = min_x.floor() as i64 - 2;
++        let vy = min_y.floor() as i64 - 2;
++        let vx_end = max_x.ceil() as i64 + 2;
++        let vy_end = max_y.ceil() as i64 + 2;
++        // If already rendering from (0, 0) (full-canvas mode) and the sampled
++        // region fits inside the current buffer, keep (0, 0, width, height).
++        if self.view_x == 0
++            && self.view_y == 0
++            && vx >= 0
++            && vy >= 0
++            && vx_end <= self.width as i64
++            && vy_end <= self.height as i64
++        {
++            return (0, 0, self.width, self.height);
++        }
++        let w = (vx_end - vx).max(1) as usize;
++        let h = (vy_end - vy).max(1) as usize;
++        (vx, vy, w, h)
++    }
++
++    /// `buffer` (rendered at scaled viewport `(src_view_x, src_view_y)`) seen
++    /// through a camera: each output position shows the buffer at
++    /// `map(position)` (canvas coordinates), sampled bilinearly.
++    fn warp_buffer_from(&self, buffer: &Buffer, src_view_x: i64, src_view_y: i64, map: &Affine) -> Result<Buffer> {
++        let t_warp = Instant::now();
+         let fetch = |x: usize, y: usize| buffer.data[y * buffer.width + x];
+         let mut out = Buffer::new(self.width, self.height)?;
+         for y in 0..self.height {
+             for x in 0..self.width {
+-                let canvas = ((x as f64 + 0.5) / self.scale, (y as f64 + 0.5) / self.scale);
++                let canvas = (
++                    ((self.view_x + x as i64) as f64 + 0.5) / self.scale,
++                    ((self.view_y + y as i64) as f64 + 0.5) / self.scale,
++                );
+                 let (sx, sy) = map.apply(canvas);
+-                out.data[y * self.width + x] =
+-                    bilinear(buffer.width, buffer.height, &fetch, sx * self.scale - 0.5, sy * self.scale - 0.5);
++                out.data[y * self.width + x] = bilinear(
++                    buffer.width,
++                    buffer.height,
++                    &fetch,
++                    sx * self.scale - src_view_x as f64 - 0.5,
++                    sy * self.scale - src_view_y as f64 - 0.5,
++                );
+             }
+         }
++        prof_add(4, t_warp);
+         Ok(out)
+     }
+ 
+-    /// Place an image read at `level_scale` with its top-left at canvas
+-    /// `origin` into an output-sized buffer.
+-    fn place(&self, image: RgbaImage, origin: (i64, i64), level_scale: f64) -> Result<Buffer> {
++    /// Resize an image read at `level_scale` to `self.scale` using CSP's
++    /// halving rules.
++    fn scale_for_place(&self, image: RgbaImage, level_scale: f64) -> Result<RgbaImage> {
+         let factor = self.scale / level_scale;
+         let halvings = exact_halvings(factor);
+-        // Output sizes are rounded down from the canvas size, so the scale
+-        // asked for is a little under the level's (826 / 1653 for a half-size
+-        // preview); within the tolerance of `exact_halvings` the level is
+-        // used as it is rather than resampled by a fraction of a pixel.
+-        let image = if (factor - 1.0).abs() < 0.005 {
+-            image
++        if (factor - 1.0).abs() < 0.005 {
++            Ok(image)
+         } else if halvings > 0 {
+-            // CSP's mipmap levels: each halves the one above with a 2×2 box
+-            // (sizes rounded down). Following the same steps keeps the
+-            // pixel grid of the stored lower levels.
+             let mut image = image;
+             for _ in 0..halvings {
+                 image = image.halve();
+             }
+-            image
++            Ok(image)
+         } else {
+             let w = ((image.width as f64 * factor).round() as u32).max(1);
+             let h = ((image.height as f64 * factor).round() as u32).max(1);
+-            image.try_resize_area(w, h)?
+-        };
+-        let ox = (origin.0 as f64 * self.scale).round() as i64;
+-        let oy = (origin.1 as f64 * self.scale).round() as i64;
++            image.try_resize_area(w, h)
++        }
++    }
++
++    /// Blit an image already at `self.scale` with its top-left at canvas
++    /// `origin` into an output-sized buffer.
++    fn blit_scaled(&self, image: &RgbaImage, origin: (i64, i64)) -> Result<Buffer> {
++        let t_place = Instant::now();
++        let ox = (origin.0 as f64 * self.scale).round() as i64 - self.view_x;
++        let oy = (origin.1 as f64 * self.scale).round() as i64 - self.view_y;
+         let mut buffer = Buffer::new(self.width, self.height)?;
+-        for y in 0..image.height as i64 {
+-            let ty = oy + y;
+-            if ty < 0 || ty >= self.height as i64 {
+-                continue;
+-            }
+-            for x in 0..image.width as i64 {
+-                let tx = ox + x;
+-                if tx < 0 || tx >= self.width as i64 {
+-                    continue;
++        let y_start = (-oy).max(0);
++        let y_end = (image.height as i64).min(self.height as i64 - oy);
++        let x_start = (-ox).max(0);
++        let x_end = (image.width as i64).min(self.width as i64 - ox);
++        if y_start < y_end && x_start < x_end {
++            for y in y_start..y_end {
++                let ty = (oy + y) as usize;
++                let row_off = ty * self.width;
++                for x in x_start..x_end {
++                    let tx = (ox + x) as usize;
++                    let p = image.pixel(x as u32, y as u32);
++                    let a = p[3] as f32 / 255.0;
++                    buffer.data[row_off + tx] =
++                        [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a];
+                 }
+-                let p = image.pixel(x as u32, y as u32);
+-                let a = p[3] as f32 / 255.0;
+-                buffer.data[ty as usize * self.width + tx as usize] =
+-                    [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a];
+             }
+         }
++        prof_add(10, t_place);
+         Ok(buffer)
+     }
+ 
++    /// Place an image read at `level_scale` with its top-left at canvas
++    /// `origin` into an output-sized buffer.
++    fn place(&self, image: RgbaImage, origin: (i64, i64), level_scale: f64) -> Result<Buffer> {
++        let t_place = Instant::now();
++        let image = self.scale_for_place(image, level_scale)?;
++        prof_add(10, t_place);
++        self.blit_scaled(&image, origin)
++    }
++
++    /// The layer's pixel mipmap level for `scale`: prefers `LayerRenderMipmap`
++    /// when it holds pixel data, and falls back to `TimeLineOriginalMipmap`
++    /// (used by CSP when keyframes are enabled on a layer or an enclosing
++    /// folder and `LayerRenderMipmap` is not stored).
++    fn pixel_level(&self, layer: &Layer, scale: f64) -> Result<Option<(Offscreen, f64, (i64, i64))>> {
++        if layer.render_mipmap != 0
++            && let Some((offscreen, level_scale)) = self.level(layer.render_mipmap, scale)?
++            && offscreen.data.is_some()
++        {
++            return Ok(Some((offscreen, level_scale, layer.pixel_origin())));
++        }
++        let original = layer.row.int("TimeLineOriginalMipmap");
++        if original != 0
++            && original != layer.render_mipmap
++            && let Some((offscreen, level_scale)) = self.level(original, scale)?
++            && offscreen.data.is_some()
++        {
++            let origin = original_pixel_origin(layer);
++            if std::env::var_os("CSPF_TRACE_LAYERS").is_some() {
++                eprintln!(
++                    "TRACE pixel_orig id={} name={:?} origin={:?} layer_off={:?} render_off={:?} orig_off=({:?},{:?}) size=({}x{}) level_scale={}",
++                    layer.main_id,
++                    layer.name,
++                    origin,
++                    layer.offset,
++                    layer.render_offset,
++                    layer.row.opt_int("TimeLineRenderOriginalOffsetX"),
++                    layer.row.opt_int("TimeLineRenderOriginalOffsetY"),
++                    offscreen.parameter.width,
++                    offscreen.parameter.height,
++                    level_scale,
++                );
++            }
++            return Ok(Some((offscreen, level_scale, origin)));
++        }
++        Ok(None)
++    }
++
++    /// The layer's mask mipmap level for `scale`, falling back to
++    /// `TimeLineOriginalMaskMipmap` when `LayerLayerMaskMipmap` has no data.
++    fn mask_level(&self, layer: &Layer, scale: f64) -> Result<Option<(Offscreen, f64)>> {
++        if layer.mask_mipmap != 0
++            && let Some((offscreen, level_scale)) = self.level(layer.mask_mipmap, scale)?
++            && (offscreen.data.is_some() || layer.kind == LayerKind::FrameFolder)
++        {
++            return Ok(Some((offscreen, level_scale)));
++        }
++        let original = layer.row.int("TimeLineOriginalMaskMipmap");
++        if original != 0
++            && original != layer.mask_mipmap
++            && let Some((offscreen, level_scale)) = self.level(original, scale)?
++            && offscreen.data.is_some()
++        {
++            return Ok(Some((offscreen, level_scale)));
++        }
++        if layer.mask_mipmap != 0 {
++            return self.level(layer.mask_mipmap, scale);
++        }
++        Ok(None)
++    }
++
+     /// The layer's stored pixels placed in an output buffer, and whether
+     /// the mask was applied to them already.
+     fn pixels(&mut self, layer: &Layer, effects: &Effects) -> Result<Option<(Buffer, bool)>> {
+-        if layer.render_mipmap == 0 {
+-            return Ok(None);
+-        }
+-        // Borders and tones are drawn at full size (their widths and screens
+-        // are in canvas pixels), then scaled with the layer.
+-        let scale = if effects.any() { 1.0 } else { self.scale };
+-        let Some((offscreen, level_scale)) = self.level(layer.render_mipmap, scale)? else { return Ok(None) };
+-        if offscreen.data.is_none() {
+-            return Ok(None);
+-        }
++        let t_pixels = Instant::now();
+         if effects.any() {
+-            return Ok(Some(self.with_effects(layer, offscreen.to_rgba()?, layer.pixel_origin(), effects)?));
++            let t_fx = Instant::now();
++            let fx_key = (layer.main_id, self.scale.to_bits());
++            if let Some(cached) = self.cache.and_then(|cache| cache.effects.borrow().get(&fx_key).cloned()) {
++                prof_count(12);
++                let placed = self.blit_scaled(&cached.image, cached.origin)?;
++                prof_add(11, t_fx);
++                return Ok(Some((placed, cached.masked)));
++            }
++            if self.cache.is_some() {
++                prof_count(13);
++            }
++            let Some((full_offscreen, _, full_origin)) = self.pixel_level(layer, 1.0)? else {
++                return Ok(None);
++            };
++            let full_pixels = full_offscreen.parameter.width as u64 * full_offscreen.parameter.height as u64;
++            let proxy_border = effects.border.is_some()
++                && effects.tone.is_none()
++                && self.scale <= 0.5
++                && full_pixels > 4_000_000
++                && std::env::var_os("CSPF_EXACT_EFFECTS").is_none();
++            let (scaled_image, out_origin, masked) = if proxy_border {
++                let Some((offscreen, level_scale, origin)) = self.pixel_level(layer, self.scale)? else {
++                    return Ok(None);
++                };
++                let halvings = exact_halvings(self.scale / level_scale);
++                let mut image = if halvings > 0 {
++                    offscreen.to_rgba_halved(halvings)?
++                } else {
++                    offscreen.to_rgba()?
++                };
++                let mut eff_scale = if halvings > 0 {
++                    level_scale / 2f64.powi(halvings as i32)
++                } else {
++                    level_scale
++                };
++                if (self.scale / eff_scale - 1.0).abs() >= 0.005 {
++                    image = self.scale_for_place(image, eff_scale)?;
++                    eff_scale = self.scale;
++                }
++                if let Some(colors) = layer_colors(layer) {
++                    recolor(&mut image, colors);
++                }
++                let masked = layer.mask_enabled && self.fold_mask_scaled(layer, &mut image, origin, eff_scale)?;
++                let (border, apply_opacity) = effects.border.as_ref().expect("checked above");
++                let scaled_border = Border {
++                    enabled: border.enabled,
++                    width: (border.width * eff_scale).max(1.0),
++                    color: border.color,
++                };
++                let (bordered, margin) = draw_border(&image, &scaled_border, *apply_opacity);
++                let out_origin = (
++                    origin.0 - (margin as f64 / eff_scale).round() as i64,
++                    origin.1 - (margin as f64 / eff_scale).round() as i64,
++                );
++                let scaled = self.scale_for_place(bordered, eff_scale)?;
++                (scaled, out_origin, masked)
++            } else {
++                let (effect_img, out_origin, masked) =
++                    self.render_effects_full(layer, full_offscreen.to_rgba()?, full_origin, effects)?;
++                let scaled = self.scale_for_place(effect_img, 1.0)?;
++                (scaled, out_origin, masked)
++            };
++            if std::env::var_os("CSPF_TRACE_LAYERS").is_some() {
++                eprintln!(
++                    "TRACE effect_miss id={} name={:?} border={:?} tone={} full=({}x{}) scaled=({}x{}) proxy_border={} ms={:.1}",
++                    layer.main_id,
++                    layer.name,
++                    effects.border.as_ref().map(|(b, _)| b.width),
++                    effects.tone.is_some(),
++                    full_offscreen.parameter.width,
++                    full_offscreen.parameter.height,
++                    scaled_image.width,
++                    scaled_image.height,
++                    proxy_border,
++                    t_fx.elapsed().as_secs_f64() * 1000.0,
++                );
++            }
++            let image_rc = Rc::new(scaled_image);
++            if let Some(cache) = self.cache {
++                let bytes = image_rc.pixels.len();
++                let used = cache.effects_bytes.get();
++                if bytes <= 64 * 1024 * 1024 && used.saturating_add(bytes) <= 256 * 1024 * 1024 {
++                    cache.effects.borrow_mut().insert(
++                        fx_key,
++                        CachedEffect { image: image_rc.clone(), origin: out_origin, masked },
++                    );
++                    cache.effects_bytes.set(used + bytes);
++                }
++            }
++            let placed = self.blit_scaled(&image_rc, out_origin)?;
++            prof_add(11, t_fx);
++            return Ok(Some((placed, masked)));
+         }
+-        // Halve block by block when the wanted scale is a power of two
+-        // below the level (large canvases read for a preview).
++        let Some((offscreen, level_scale, origin)) = self.pixel_level(layer, self.scale)? else {
++            return Ok(None);
++        };
+         let halvings = exact_halvings(self.scale / level_scale);
+-        let (mut image, level_scale) = if halvings > 0 {
+-            (offscreen.to_rgba_halved(halvings)?, level_scale / 2f64.powi(halvings as i32))
+-        } else {
+-            (offscreen.to_rgba()?, level_scale)
++        let cache_key = (layer.main_id, halvings);
++        let t_decode = Instant::now();
++        let cached = self.cache.and_then(|cache| cache.rgba.borrow().get(&cache_key).cloned());
++        if self.cache.is_some() {
++            if cached.is_some() {
++                prof_count(7);
++            } else {
++                prof_count(8);
++            }
++        }
++        let base_image = match cached {
++            Some(image) => image,
++            None => {
++                let image = Rc::new(if halvings > 0 {
++                    offscreen.to_rgba_halved(halvings)?
++                } else {
++                    offscreen.to_rgba()?
++                });
++                if let Some(cache) = self.cache {
++                    cache.rgba.borrow_mut().insert(cache_key, image.clone());
++                }
++                image
++            }
+         };
+-        if let Some(colors) = layer_colors(layer) {
++        prof_add(3, t_decode);
++        let eff_scale = if halvings > 0 { level_scale / 2f64.powi(halvings as i32) } else { level_scale };
++        let placed = if let Some(colors) = layer_colors(layer) {
++            let mut image = (*base_image).clone();
+             recolor(&mut image, colors);
+-        }
+-        Ok(Some((self.place(image, layer.pixel_origin(), level_scale)?, false)))
++            self.place(image, origin, eff_scale)?
++        } else if (self.scale / eff_scale - 1.0).abs() < 0.005 {
++            self.blit_scaled(&base_image, origin)?
++        } else {
++            self.place((*base_image).clone(), origin, eff_scale)?
++        };
++        prof_add(2, t_pixels);
++        Ok(Some((placed, false)))
+     }
+ 
+     /// Draw the effects of a full-size layer image whose top-left is at
+@@ -1108,13 +1829,13 @@ impl Renderer<'_> {
+     /// applied first, so the border follows the masked shape (CSP draws
+     /// the border of a masked fill layer around the mask's hole), and the
+     /// result is not masked again.
+-    fn with_effects(
++    fn render_effects_full(
+         &self,
+         layer: &Layer,
+         mut image: RgbaImage,
+         origin: (i64, i64),
+         effects: &Effects,
+-    ) -> Result<(Buffer, bool)> {
++    ) -> Result<(RgbaImage, (i64, i64), bool)> {
+         if let Some(tone) = &effects.tone {
+             image = tone.draw(&image, origin);
+         }
+@@ -1122,21 +1843,73 @@ impl Renderer<'_> {
+             recolor(&mut image, colors);
+         }
+         let Some((border, apply_opacity)) = &effects.border else {
+-            return Ok((self.place(image, origin, 1.0)?, false));
++            return Ok((image, origin, false));
+         };
+         let masked = layer.mask_enabled && self.fold_mask(layer, &mut image, origin)?;
+         let (bordered, margin) = draw_border(&image, border, *apply_opacity);
+         let origin = (origin.0 - margin as i64, origin.1 - margin as i64);
+-        Ok((self.place(bordered, origin, 1.0)?, masked))
++        Ok((bordered, origin, masked))
++    }
++
++    fn with_effects(
++        &self,
++        layer: &Layer,
++        image: RgbaImage,
++        origin: (i64, i64),
++        effects: &Effects,
++    ) -> Result<(Buffer, bool)> {
++        let (rendered, origin, masked) = self.render_effects_full(layer, image, origin, effects)?;
++        Ok((self.place(rendered, origin, 1.0)?, masked))
++    }
++
++    /// Multiply the alpha of a proxy-scaled image (at `image_scale` with
++    /// canvas `origin`) by the layer's mask.  Returns false when the layer has
++    /// no mask.
++    fn fold_mask_scaled(
++        &self,
++        layer: &Layer,
++        image: &mut RgbaImage,
++        origin: (i64, i64),
++        image_scale: f64,
++    ) -> Result<bool> {
++        let Some((offscreen, level_scale)) = self.mask_level(layer, image_scale)? else { return Ok(false) };
++        let outside = offscreen.attribute.init_color().map(|init| (init.alpha & 0xff) as u8).unwrap_or(0);
++        let halvings = exact_halvings(image_scale / level_scale);
++        let (mask_w, mask_h, mask_scale, rgba_mask, alpha_mask) = if halvings > 0 {
++            let rgba = offscreen.to_mask_rgba_halved(halvings)?;
++            (rgba.width, rgba.height, level_scale / 2f64.powi(halvings as i32), Some(rgba), None)
++        } else {
++            let alpha = offscreen.to_alpha()?;
++            (alpha.width, alpha.height, level_scale, None, Some(alpha))
++        };
++        let (mx, my) = layer.mask_origin();
++        for y in 0..image.height {
++            let cy = origin.1 as f64 + (y as f64 + 0.5) / image_scale;
++            let sy = ((cy - my as f64) * mask_scale).floor() as i64;
++            for x in 0..image.width {
++                let cx = origin.0 as f64 + (x as f64 + 0.5) / image_scale;
++                let sx = ((cx - mx as f64) * mask_scale).floor() as i64;
++                let m = if sx >= 0 && sy >= 0 && (sx as u32) < mask_w && (sy as u32) < mask_h {
++                    if let Some(rgba) = &rgba_mask {
++                        rgba.pixel(sx as u32, sy as u32)[0]
++                    } else {
++                        let alpha = alpha_mask.as_ref().expect("one mask buffer present");
++                        alpha.pixels[sy as usize * alpha.width as usize + sx as usize]
++                    }
++                } else {
++                    outside
++                };
++                let i = (y * image.width + x) as usize * 4 + 3;
++                image.pixels[i] = ((image.pixels[i] as u32 * m as u32 + 127) / 255) as u8;
++            }
++        }
++        Ok(true)
+     }
+ 
+     /// Multiply the alpha of a full-size image at canvas `origin` by the
+     /// layer's mask. Returns false when the layer has no mask.
+     fn fold_mask(&self, layer: &Layer, image: &mut RgbaImage, origin: (i64, i64)) -> Result<bool> {
+-        if layer.mask_mipmap == 0 {
+-            return Ok(false);
+-        }
+-        let Some((offscreen, _)) = self.level(layer.mask_mipmap, 1.0)? else { return Ok(false) };
++        let Some((offscreen, _)) = self.mask_level(layer, 1.0)? else { return Ok(false) };
+         let outside = offscreen.attribute.init_color().map(|init| (init.alpha & 0xff) as u8).unwrap_or(0);
+         let mask = offscreen.to_alpha()?;
+         let (mx, my) = layer.mask_origin();
+@@ -1165,6 +1938,12 @@ impl Renderer<'_> {
+         let Some(effects) = layer.row.blob("LayerEffectInfo").and_then(|blob| LayerEffects::parse(blob).ok()) else {
+             return drawn;
+         };
++        if self.fast {
++            for name in effects.enabled() {
++                *self.report.effects_skipped.entry(name.to_owned()).or_default() += 1;
++            }
++            return drawn;
++        }
+         drawn.tone = effects.section("EffectTone").and_then(Tone::parse);
+         drawn.border = effects
+             .border()
+@@ -1188,10 +1967,7 @@ impl Renderer<'_> {
+     /// The mask as coverage 0..1 per output pixel (outside the mask image:
+     /// the mask's init value, usually hidden).
+     fn mask(&self, layer: &Layer) -> Result<Option<Vec<f32>>> {
+-        if layer.mask_mipmap == 0 {
+-            return Ok(None);
+-        }
+-        let Some((offscreen, level_scale)) = self.level(layer.mask_mipmap, self.scale)? else { return Ok(None) };
++        let Some((offscreen, level_scale)) = self.mask_level(layer, self.scale)? else { return Ok(None) };
+         // CSP does not store a frame folder's mask: it is drawn from the frames.
+         if layer.kind == LayerKind::FrameFolder
+             && offscreen.data.is_none()
+@@ -1212,6 +1988,63 @@ impl Renderer<'_> {
+     }
+ }
+ 
++/// Crop away fully transparent outer margins from `image`, returning the
++/// trimmed image and its `(trim_x, trim_y)` top-left offset in `image`.
++fn trim_transparent(image: &RgbaImage) -> (RgbaImage, u32, u32) {
++    let (w, h) = (image.width as usize, image.height as usize);
++    let mut min_x = w;
++    let mut min_y = h;
++    let mut max_x = 0usize;
++    let mut max_y = 0usize;
++    let pixels = &image.pixels;
++    for y in 0..h {
++        let row = y * w * 4;
++        for x in 0..w {
++            if pixels[row + x * 4 + 3] != 0 {
++                if x < min_x {
++                    min_x = x;
++                }
++                if x + 1 > max_x {
++                    max_x = x + 1;
++                }
++                if y < min_y {
++                    min_y = y;
++                }
++                if y + 1 > max_y {
++                    max_y = y + 1;
++                }
++            }
++        }
++    }
++    if min_x >= max_x || min_y >= max_y {
++        return (RgbaImage::new(0, 0), 0, 0);
++    }
++    let tw = max_x - min_x;
++    let th = max_y - min_y;
++    let mut out = RgbaImage::new(tw as u32, th as u32);
++    for y in 0..th {
++        let src_start = ((min_y + y) * w + min_x) * 4;
++        let dst_start = y * tw * 4;
++        out.pixels[dst_start..dst_start + tw * 4].copy_from_slice(&pixels[src_start..src_start + tw * 4]);
++    }
++    (out, min_x as u32, min_y as u32)
++}
++
++/// Canvas position of `TimeLineOriginalMipmap`'s top-left pixel.
++fn original_pixel_origin(layer: &Layer) -> (i64, i64) {
++    let rx = layer
++        .row
++        .opt_int("TimeLineRenderOriginalOffsetX")
++        .map(|v| v.clamp(i32::MIN.into(), i32::MAX.into()))
++        .unwrap_or(layer.render_offset.0);
++    let ry = layer
++        .row
++        .opt_int("TimeLineRenderOriginalOffsetY")
++        .map(|v| v.clamp(i32::MIN.into(), i32::MAX.into()))
++        .unwrap_or(layer.render_offset.1);
++    (layer.offset.0 + rx, layer.offset.1 + ry)
++}
++
+ /// The layer colour (レイヤーカラー, `DrawColorEnable`): the main and sub
+ /// colours (white when the sub colour is unset). Not for the paper, whose
+ /// colour is drawn from the same columns.
+@@ -1436,4 +2269,28 @@ mod tests {
+             assert!(got[c].abs_diff(expected[c]) <= 1, "{got:?} vs {expected:?}");
+         }
+     }
++
++    #[test]
++    fn pixels_fall_back_to_timeline_original_mipmap() {
++        let canvas = crate::NewCanvas { width: 4, height: 4, paper: Some([255, 255, 255]), ..Default::default() };
++        let mut file = ClipFile::create(&canvas).unwrap();
++        let mut paint = RgbaImage::new(4, 4);
++        paint.fill([40, 180, 90, 255]);
++        let layer_id = file.add_raster_layer("book_art", &paint, (0, 0)).unwrap();
++        let mipmap = file.layers.get(layer_id).unwrap().render_mipmap;
++        assert_ne!(mipmap, 0);
++        file.database()
++            .execute("ALTER TABLE Layer ADD COLUMN TimeLineOriginalMipmap INTEGER DEFAULT NULL", [])
++            .unwrap();
++        file.database()
++            .execute(
++                "UPDATE Layer SET LayerType = 0, LayerRenderMipmap = 0, TimeLineOriginalMipmap = ?1 WHERE MainId = ?2",
++                (mipmap, layer_id),
++            )
++            .unwrap();
++        file.reload().unwrap();
++        let (image, report) = render(&file, RenderOptions::default()).unwrap();
++        assert!(report.without_pixels.is_empty(), "report: {report:?}");
++        assert_eq!(image.pixel(1, 1), [40, 180, 90, 255]);
++    }
+ }
+diff --git a/crates/cspf/src/main.rs b/crates/cspf/src/main.rs
+index ce6a715..109a96a 100644
+--- a/crates/cspf/src/main.rs
++++ b/crates/cspf/src/main.rs
+@@ -500,7 +500,7 @@ fn render(args: &[String]) -> Result<bool> {
+     let (file, out) = two(&positional)?;
+     let clip = ClipFile::open(&file)?;
+     let (image, report) = match scale {
+-        Some(scale) => csp_format::render::render(&clip, csp_format::render::RenderOptions { scale, size: None })?,
++        Some(scale) => csp_format::render::render(&clip, csp_format::render::RenderOptions { scale, ..Default::default() })?,
+         None => match csp_format::render::render_like_preview(&clip)? {
+             Some((image, report, _)) => (image, report),
+             None => csp_format::render::render(&clip, Default::default())?,
+@@ -549,11 +549,15 @@ fn timeline_index(animation: &csp_format::animation::Animation, value: Option<&s
+ }
+ 
+ fn frames(args: &[String]) -> Result<bool> {
+-    let (found, positional) = options(args, &["--timeline", "--from", "--to", "--camera", "--area"]);
++    let profile = std::env::var_os("CSPF_PROFILE").is_some();
++    let profile_start = Instant::now();
++    let (found, positional) = options(args, &["--timeline", "--from", "--to", "--camera", "--area", "--scale", "--fast"]);
+     let [file, out] = positional.as_slice() else { return Err(bad("expected FILE OUT_DIR")) };
+     let get = |name: &str| found.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+     let clip = ClipFile::open(file)?;
++    let profile_opened = Instant::now();
+     let animation = clip.animation()?.ok_or_else(|| bad("the file has no timeline"))?;
++    let profile_anim = Instant::now();
+     let index = timeline_index(&animation, get("--timeline"))?;
+     let timeline = &animation.timelines[index];
+     let number = |name: &str, default: i64| -> Result<i64> {
+@@ -563,27 +567,145 @@ fn frames(args: &[String]) -> Result<bool> {
+     let last = number("--to", timeline.end_frame as i64)?;
+     let camera = !matches!(get("--camera"), Some("no" | "off" | "false" | "0"));
+     let canvas_area = get("--area") == Some("canvas");
++    let scale: f64 = match get("--scale") {
++        Some(v) => {
++            let s: f64 = v.parse().map_err(|_| bad("--scale is a number in (0, 1]"))?;
++            if !(s > 0.0 && s <= 1.0) {
++                return Err(bad("--scale must be in (0, 1]"));
++            }
++            s
++        }
++        None => 1.0,
++    };
++    let fast = matches!(get("--fast"), Some("yes" | "on" | "true" | "1"));
++    let viewport = if fast && !canvas_area {
++        let area = animation.frame;
++        Some((area.x, area.y, area.width, area.height))
++    } else {
++        None
++    };
++    // Layer effects (outline, tone, ...) are visible artwork, not disposable
++    // preview detail.  Keep every supported effect enabled by default in the
++    // low-quality proxy; only an explicit diagnostic env var may skip them.
++    let skip_effects = std::env::var_os("CSPF_SKIP_EFFECTS").is_some();
++    let render_opts = csp_format::render::RenderOptions { scale, viewport, fast: skip_effects, ..Default::default() };
++    let render_cache = csp_format::render::RenderCache::default();
+     std::fs::create_dir_all(out)?;
+     let mut written = 0;
+     let mut unknown = std::collections::BTreeSet::new();
++    let mut seen_states: Vec<(csp_format::animation::FrameState, usize)> = Vec::new();
++    let mut ms_state = 0.0;
++    let mut ms_render = 0.0;
++    let mut ms_png = 0.0;
++    let mut ms_write = 0.0;
++    let mut ms_dedup = 0.0;
++    let mut profile_rendered = 0usize;
++    let mut profile_dedup = 0usize;
+     for (n, frame) in (first..=last).enumerate() {
++        let t_state = Instant::now();
+         let mut state = animation.frame_state(&clip, index, (frame - 1) as f64)?;
++        ms_state += t_state.elapsed().as_secs_f64() * 1000.0;
+         if !camera {
+             state.cameras.clear();
+         }
++        // Diagnostic stress test only: perturb every animated layer's
++        // keyframed position on every frame, equivalent to heavily edited
++        // position keyframes, without writing to the source clip.
++        if let Some(raw) = std::env::var_os("CSPF_STRESS_TRANSFORMS") {
++            let step: f64 = raw.to_str().and_then(|s| s.parse().ok()).unwrap_or(4.0);
++            for (i, (_, transform)) in state.transforms.iter_mut().enumerate() {
++                let phase = (frame as f64) * 0.37 + (i as f64) * 1.93;
++                let mut m = transform.map.0;
++                m[2] += phase.sin() * step * 8.0;
++                m[5] += phase.cos() * step * 6.0;
++                transform.map = csp_format::animation::Affine(m);
++            }
++            for (i, (_, map)) in state.cameras.iter_mut().enumerate() {
++                let phase = (frame as f64) * 0.19 + (i as f64) * 0.7;
++                let mut m = map.0;
++                m[2] += phase.sin() * step * 5.0;
++                m[5] += phase.cos() * step * 3.0;
++                *map = csp_format::animation::Affine(m);
++            }
++        }
++        // Diagnostic camera-roll stress: add a distinct rotation around the
++        // output frame centre on every camera for every frame.  Again this is
++        // an in-memory rendering test and never edits the source clip.
++        if let Some(raw) = std::env::var_os("CSPF_STRESS_CAMERA_ROTATION") {
++            let amplitude: f64 = raw.to_str().and_then(|s| s.parse().ok()).unwrap_or(18.0);
++            let area = animation.frame;
++            let center = [area.x + area.width / 2.0, area.y + area.height / 2.0];
++            for (i, (_, map)) in state.cameras.iter_mut().enumerate() {
++                let phase = (frame as f64) * 0.43 + (i as f64) * 0.9;
++                let degrees = phase.sin() * amplitude;
++                let rotation = csp_format::animation::Affine::keyframe(center, center, [1.0, 1.0], degrees);
++                *map = rotation.then_after(map);
++            }
++        }
+         unknown.extend(state.unknown_interp.iter().cloned());
+-        let (image, _) = csp_format::render::render_frame(&clip, &state, Default::default())?;
+-        let image = if canvas_area {
++        // Cel animations hold drawings: many consecutive frames have exactly
++        // the same transforms/cameras/visible cels.  Reuse the already encoded
++        // PNG for an identical state instead of compositing it again.
++        let fingerprint = state.clone();
++        if let Some((_, previous)) = seen_states.iter().find(|(seen, _)| *seen == fingerprint) {
++            let t_dedup = Instant::now();
++            std::fs::copy(Path::new(out).join(format!("{previous:04}.png")), Path::new(out).join(format!("{n:04}.png")))?;
++            ms_dedup += t_dedup.elapsed().as_secs_f64() * 1000.0;
++            profile_dedup += 1;
++            written += 1;
++            continue;
++        }
++        seen_states.push((fingerprint, n));
++        let t_render = Instant::now();
++        let (image, report) = if std::env::var_os("CSPF_NO_TEXTURE_CACHE").is_some() {
++            csp_format::render::render_frame(&clip, &state, render_opts)?
++        } else {
++            csp_format::render::render_frame_cached(&clip, &state, render_opts, &render_cache)?
++        };
++        ms_render += t_render.elapsed().as_secs_f64() * 1000.0;
++        profile_rendered += 1;
++        if std::env::var_os("CSPF_FRAME_REPORT").is_some() {
++            eprintln!("{}", serde_json::to_string(&report).expect("JSON"));
++        }
++        let image = if canvas_area || fast {
+             image
+         } else {
+             let area = animation.frame;
+-            let mut cropped = csp_format::RgbaImage::new(area.width.round() as u32, area.height.round() as u32);
+-            cropped.paste(&image, -(area.x.round() as i64), -(area.y.round() as i64));
++            let crop_w = ((area.width * scale).round() as u32).max(1);
++            let crop_h = ((area.height * scale).round() as u32).max(1);
++            let crop_x = (area.x * scale).round() as i64;
++            let crop_y = (area.y * scale).round() as i64;
++            let mut cropped = csp_format::RgbaImage::new(crop_w, crop_h);
++            cropped.paste(&image, -crop_x, -crop_y);
+             cropped
+         };
+-        output::write(&Path::new(out).join(format!("{n:04}.png")), image.to_png()?, &[Path::new(file)])?;
++        let t_png = Instant::now();
++        let png = image.to_png()?;
++        ms_png += t_png.elapsed().as_secs_f64() * 1000.0;
++        let t_write = Instant::now();
++        output::write(&Path::new(out).join(format!("{n:04}.png")), png, &[Path::new(file)])?;
++        ms_write += t_write.elapsed().as_secs_f64() * 1000.0;
+         written += 1;
+     }
++    if profile {
++        eprintln!(
++            "PROFILE frames json={{\"open_ms\":{:.1},\"animation_ms\":{:.1},\"state_ms\":{:.1},\"render_ms\":{:.1},\"png_ms\":{:.1},\"write_ms\":{:.1},\"dedup_copy_ms\":{:.1},\"rendered\":{},\"dedup\":{},\"total_ms\":{:.1}}}",
++            (profile_opened - profile_start).as_secs_f64() * 1000.0,
++            (profile_anim - profile_opened).as_secs_f64() * 1000.0,
++            ms_state,
++            ms_render,
++            ms_png,
++            ms_write,
++            ms_dedup,
++            profile_rendered,
++            profile_dedup,
++            profile_start.elapsed().as_secs_f64() * 1000.0
++        );
++        let render_profile = csp_format::render::profile_summary();
++        if !render_profile.is_empty() {
++            eprintln!("{render_profile}");
++        }
++    }
+     print_json(&json!({
+         "timeline": timeline.name, "frames": written, "first": first, "last": last,
+         "camera": camera, "unknown_interpolation": unknown,

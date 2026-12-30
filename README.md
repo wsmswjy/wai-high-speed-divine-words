@@ -1,0 +1,155 @@
+<div align="center">
+
+# 歪的高速神言
+
+**CSP 流畅预览器** · 真实大型 CSP 动画工程的本地高速低画质预览
+
+为什么是歪酱 · DeepSeek 与 Gemini
+
+</div>
+
+> **本仓库不包含任何 `.clip` 工程、测试文件、测试帧、截图或渲染缓存。**
+> 请使用你自己的作品文件；源工程始终只读，不会被改写。
+
+## 这是什么
+
+「歪的高速神言」是一个面向 Windows 的本地 CSP 动画预览器。它读取 `.clip` 中的时间线、图层、Cel、关键帧、2D 摄像机和已支持的图层效果，以低画质代理快速渲染每一帧，并在独立应用窗口中播放。
+
+名字致敬《Fate/Grand Order》的固有技能「高速神言」（High-Speed Divine Words）；“歪的”是这个项目自己加的前缀。
+
+## 功能
+
+- **只读打开 `.clip`**：渲染帧只写入工具自己的 `out/` 缓存目录。
+- **快速低画质代理**：按输出档位读取降采样纹理；支持跨帧纹理缓存、重复 FrameState 去重。
+- **保留动画正确性**：
+  - 关键帧图层、文件夹关键帧变换、彩色图层；
+  - 赛璐珞切换、隐藏层与退场时间边界；
+  - 2D 摄影机、摄影机旋转与移动；
+  - `EffectEdge` 描边等已支持的图层效果；
+  - 摄影框白边处理（为源视口补齐被摄影机移动露出的边缘）。
+- **性能**：单进程描边代理缓存；桌面服务最多将帧区间分片交给 6 个渲染进程再按顺序合并。
+- **界面**：滚轮以鼠标位置为中心缩放；按住空格 + 左键拖动平移；双击恢复 100%；空格播放/暂停；左右键逐帧；Home/End 首尾；帧号从 1 开始。
+- **监听保存**：在 CSP 中 Ctrl+S 保存后自动重新读取并刷新。
+- **可选支持作者**：顶栏「♥ 支持作者」才会打开二维码弹窗；不自动弹、不影响播放、不支持也不影响任何功能。
+
+## 本机实测
+
+以下是开发机上的实测数字，仅供性能量级参考，不代表所有工程或所有机器：
+
+| 场景 | 结果 |
+|---|---:|
+| 真实大型 7546×11786、75 帧工程，低画质单进程（完整正确版 → Gemini 最终补丁） | 约 100.5 秒 → **8.13 秒** |
+| 同一工程，桌面服务 6 进程 | **5.59 秒全部 75 帧就绪** |
+| 全部动画图层/相机位置逐帧改变的 75 帧压力测试 | 单进程 27.06 秒（本地描边缓存版）；6 进程 8.62 秒 |
+| 每帧绕输出框中心旋转 ±60° 的摄影机压力测试 | 75/75 帧唯一，无报错或空帧 |
+
+最终渲染相对优化前正确基线：75 帧里有 55 帧出现重采样取整差异，合计 391 个像素、最大通道差 1/255；没有画面缺失或白边回退。性能数字来自优化期间的本地基准，硬件、缓存冷热和工程内容会影响复测结果。
+
+## 下载与使用（Windows）
+
+1. 到本仓库的 **Releases** 下载 Windows 便携包并解压。
+2. 需要本机有 Python 3（便携包使用 `pythonw`/`python` 或 `pyw` 启动）以及 Chrome 或 Edge。没有签名证书，Windows 可能提示未知发布者；请只从本仓库 Releases 下载。
+3. 双击 `run_windows.bat`（预览器桌面窗口），或运行：
+
+   ```powershell
+   python csp_preview.py --desktop
+   ```
+
+4. 打开自己的 `.clip`，选择时间线和帧区间；等待进度完成即可播放。
+5. 关闭窗口后后台服务会自动退出。
+
+手动打开 `http://127.0.0.1:8765` 也可以，但默认只监听本机回环地址。
+
+## 从源码运行
+
+公开源码只包含运行所需的 Python/HTML 和 Rust 上游修改文件；不包含二进制依赖。
+
+1. 从本仓库 Releases 下载 `cspf.exe`（Windows x64）。
+2. 放到：
+
+   ```text
+   tools/cspf-0.2.0/cspf-v0.2.1-x86_64-pc-windows-msvc/cspf.exe
+   ```
+
+3. 用 Python 3.12+ 运行：
+
+   ```powershell
+   python csp_preview.py --desktop
+   ```
+
+本项目 Python 端只用标准库，不需要 pip 安装额外包。
+
+## 从源码重建 cspf
+
+核心渲染器是 [nanikasheila/csp-format](https://github.com/nanikasheila/csp-format) v0.2.1（MIT）的修改版本。本仓库不重复打包上游含测试素材的完整树，而提供：
+
+- `patches/csp-format-0.2.1-wai.patch`：相对上游的累计补丁，已用 `git apply --check -p1` 验证干净应用；
+- `upstream-overrides/`：五个修改后的 Rust 源文件，可直接查看与对照。
+
+大致步骤：
+
+```powershell
+git clone https://github.com/nanikasheila/csp-format.git upstream
+cd upstream
+git checkout v0.2.1
+git apply ..\patches\csp-format-0.2.1-wai.patch
+cargo build --release -p cspf
+```
+
+如果上游不存在该标签或构建环境不同，请以对应版本的 `crates/csp-format/src` 和 `crates/cspf/src/main.rs` 为基础应用补丁。Rust 侧需要可用的 Windows 构建工具链；本项目开发机上的专用交叉构建环境没有随仓库发布。
+
+修改摘要：
+
+- `csp-format/src/animation.rs`：修复真实 CSP 4.2 动画轨道、文件夹关键帧、赛璐珞和摄影机时间边界。
+- `csp-format/src/model.rs`：关键帧原像素层的分类修复。
+- `csp-format/src/render.rs`：关键帧图层回退原像素、文件夹变换、摄影机源视口与白边修复、描边/色调效果、低清纹理与特效缓存、透明裁边与快速合成。
+- `csp-format/src/cmt.rs`、`cspf/src/main.rs`：解析兼容、代理帧渲染、分片/状态与诊断选项。
+
+## 已知限制
+
+- 目前只提供 **Windows x64** 预编译 `cspf`；其它平台需要自行移植/构建。
+- 低画质代理是速度与细节的折中，不等同于 CSP 或全分辨率渲染；很小的描边、部分复杂效果或极细文字可能与 CSP 有差异。
+- 只覆盖已验证的真实 4.2 工程与测试用合成工程；未遇到或不支持的格式节点可能报错。请先备份工程再用公开版本试。
+- 项目是 AI 协作开发的实用工具，不是 Clip Studio Paint 官方产品，也不隶属于 FGO / TYPE-MOON。
+- 公开仓库排除真实作品、测试文件与缓存；本项目不能用于批量复制或传播他人的画作。
+
+## 目录
+
+```text
+csp_preview.py             启动本地预览服务
+run_windows.bat            Windows 无黑框启动器
+work/preview/              HTTP 服务、帧调度与独立界面
+work/cspae/                调用 cspf 的适配层
+patches/                   对上游 csp-format 的源码补丁
+upstream-overrides/        修改后的上游 Rust 文件
+docs/assets/support/       经作者提供并同意公开的打赏码
+SUPPORT.md                 自愿支持作者说明
+```
+
+## 署名
+
+- **作者 / 项目发起与需求验收**：为什么是歪酱
+- **协作实现、调试与性能优化**：DeepSeek 与 Gemini
+- **上游 csp-format**：nanikasheila 与贡献者（MIT）
+
+开发过程中由 AI 参与了大量代码、补丁和验证；最终公开内容由作者决定并对发布负责。
+
+## 许可
+
+本项目自有代码与文档使用 MIT License，见 [LICENSE](LICENSE)。上游 `csp-format` 及其修改文件保留 MIT 版权声明，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 支持作者（完全自愿）
+
+如果为您节省了时间，带来了便利，恰好您手头宽裕，可以为贫穷的新人原画师打赏点生活费吗？
+
+**金额随意，完全自愿；不支持也完全不影响任何功能。**
+
+<p>
+  <img src="docs/assets/support/wechat-reward.png" width="220" alt="微信赞赏码">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/assets/support/alipay-reward.jpg" width="220" alt="支付宝自愿支持收款码">
+</p>
+
+也可以在预览器顶栏点击「♥ 支持作者」放大查看；详见 [SUPPORT.md](SUPPORT.md)。
+
+感谢每一份支持，也感谢每一个 Star、Issue 和反馈。

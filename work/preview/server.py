@@ -1,0 +1,1054 @@
+"""Local HTTP server and background render manager for CSP Live GPU Previewer.
+
+Strictly read-only on source .clip files. All rendered frame caches are written
+exclusively inside <bridge_root>/out/preview-cache/ (never %TEMP%).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+from work.cspae.adapters import ToolAdapters
+from work.cspae.core import CspaeError
+
+MAX_CACHE_DIRS = 6
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+MAX_RECENT_FILES = 10
+# Rendering a full canvas is well parallelizable because each worker reads
+# the immutable clip and writes its own contiguous frame range.  Six workers
+# measured about 33 s for the 75-frame full-canvas project (vs ~100 s single)
+# while keeping aggregate working set near 6 GiB.
+MAX_RENDER_WORKERS = 6
+
+
+def _sorted_png_names(directory: Path) -> list[str]:
+    names = [p.name for p in directory.glob("*.png")]
+    def _key(name: str) -> tuple[int, str]:
+        stem = name[:-4] if name.lower().endswith(".png") else name
+        return (int(stem), name) if stem.isdigit() else (10**9, name)
+    return sorted(names, key=_key)
+
+
+def _safe_stat(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _decode_bytes(raw: bytes) -> str:
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+def _parse_timelines(anim_data: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_tls = anim_data.get("timelines") or []
+    result: list[dict[str, Any]] = []
+    for idx, tl in enumerate(raw_tls):
+        main_id = int(tl.get("main_id", idx + 1))
+        name = str(tl.get("name") or f"Timeline {main_id}")
+        fps = float(tl.get("frame_rate") or 24.0)
+        start_f = int(round(float(tl.get("start_frame") or 0.0)))
+        end_excl = int(round(float(tl.get("end_frame") or (start_f + 1))))
+        last_incl = max(start_f, end_excl - 1)
+        current_f = int(round(float(tl.get("current_frame") or start_f)))
+        tracks = tl.get("tracks") or []
+        has_camera = any(
+            str(t.get("kind") or "").lower() in ("camera", "camera_2d", "2005")
+            for t in tracks
+        )
+        result.append(
+            {
+                "main_id": main_id,
+                "name": name,
+                "fps": fps,
+                "start_frame": start_f,
+                "end_frame_exclusive": end_excl,
+                "last_frame": last_incl,
+                "current_frame": max(start_f, min(last_incl, current_f)),
+                "has_camera": has_camera,
+                "track_count": len(tracks),
+            }
+        )
+    return result
+
+
+def _auto_render_scale(canvas: dict[str, Any]) -> float | None:
+    """Keep large canvases within a safe software-render budget on this machine.
+
+    The preview shows only CSP's camera/reference-frame crop (the user does
+    not want the surrounding working canvas or production guides).  Pick a
+    power-of-two proxy by canvas size for speed: >=4096px canvases at 1/8,
+    >512px at 1/4; tiny canvases stay native.  Powers of two keep cspf's
+    reduced layer-texture cache fast.
+    """
+    try:
+        longest = max(float(canvas.get("width") or 0), float(canvas.get("height") or 0))
+    except (TypeError, ValueError):
+        return None
+    if longest >= 4096.0:
+        return 0.125
+    if longest > 512.0:
+        return 0.25
+    return None
+
+
+class PreviewManager:
+    """Manages active .clip inspection, background cspf frames rendering, and auto-watch."""
+
+    def __init__(self, bridge_root: Path, adapters: ToolAdapters | None = None) -> None:
+        self.bridge_root = bridge_root.resolve()
+        self.adapters = adapters or ToolAdapters(self.bridge_root)
+        self.cache_root = self.bridge_root / "out" / "preview-cache"
+        self.cache_root.mkdir(parents=True, exist_ok=True)
+        self.recent_file = self.cache_root / "recent.json"
+
+        self._lock = threading.RLock()
+        self._active_proc: subprocess.Popen[bytes] | None = None
+        self._active_procs: list[subprocess.Popen[bytes]] = []
+        self._stop_event = threading.Event()
+        self._job_seq = 0
+
+        self.clip_path: Path | None = None
+        self.clip_stat: tuple[int, int] | None = None
+        self.canvas: dict[str, Any] = {}
+        self.timelines: list[dict[str, Any]] = []
+        self.selected_timeline_id: int | None = None
+        self.camera_enabled: bool = True
+        self.from_frame: int = 0
+        self.to_frame: int = 0
+        self.auto_watch: bool = True
+
+        self.status: str = "idle"  # idle | rendering | ready | error
+        self.error_message: str = ""
+        self.cache_key: str = ""
+        self.cache_dir: Path | None = None
+        self.frame_files: list[str] = []
+        self.total_frames: int = 0
+        self.render_started_at: float = 0.0
+        self.render_elapsed_ms: int = 0
+        self.revision: int = 0
+        self.last_reload_reason: str = ""
+
+        self._recent: list[str] = self._load_recent()
+        self._watcher_thread = threading.Thread(
+            target=self._watch_loop, name="clip-file-watcher", daemon=True
+        )
+        self._watcher_thread.start()
+
+    def shutdown(self) -> None:
+        self._stop_event.set()
+        with self._lock:
+            self._cancel_active_proc_locked()
+
+    def _load_recent(self) -> list[str]:
+        if not self.recent_file.is_file():
+            return []
+        try:
+            data = json.loads(self.recent_file.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [str(x) for x in data if isinstance(x, str)][:MAX_RECENT_FILES]
+        except Exception:
+            pass
+        return []
+
+    def _save_recent_locked(self, path_str: str) -> None:
+        items = [p for p in self._recent if p.lower() != path_str.lower()]
+        items.insert(0, path_str)
+        self._recent = items[:MAX_RECENT_FILES]
+        try:
+            self.recent_file.write_text(
+                json.dumps(self._recent, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _cancel_active_proc_locked(self) -> None:
+        procs = list(self._active_procs)
+        if self._active_proc is not None and self._active_proc not in procs:
+            procs.append(self._active_proc)
+        for proc in procs:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        for proc in procs:
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+        self._active_proc = None
+        self._active_procs = []
+
+    def _prune_old_caches(self, keep_key: str) -> None:
+        try:
+            dirs = [
+                d
+                for d in self.cache_root.iterdir()
+                if d.is_dir() and d.name != keep_key and d.name != "app-profile"
+            ]
+            dirs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in dirs[MAX_CACHE_DIRS - 1 :]:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+
+    def _make_cache_key(
+        self,
+        clip_path: Path,
+        stat_pair: tuple[int, int],
+        timeline_id: int,
+        from_frame: int,
+        to_frame: int,
+        camera: bool,
+        render_scale: float | None = None,
+    ) -> str:
+        raw = f"{str(clip_path).lower()}|{stat_pair[0]}|{stat_pair[1]}|{timeline_id}|{from_frame}|{to_frame}|{int(camera)}"
+        if render_scale is not None:
+            # Include renderer generation and proxy quality so frames from an
+            # older/missing-layer or higher-resolution pipeline are never
+            # served from disk as if they were current.
+            raw += f"|fast-v10|{render_scale:.4f}"
+        stress_rotation = os.environ.get("CSPF_STRESS_CAMERA_ROTATION", "").strip()
+        if stress_rotation:
+            # Diagnostic preview mode only: never reuse normal frames when
+            # the test process animates the camera rotation.
+            raw += f"|stress-camera-rotation|{stress_rotation}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def open_clip(
+        self,
+        path_str: str,
+        *,
+        timeline_id: int | None = None,
+        camera: bool | None = None,
+        from_frame: int | None = None,
+        to_frame: int | None = None,
+        force: bool = False,
+        reason: str = "打开文件",
+    ) -> dict[str, Any]:
+        cleaned = path_str.strip().strip('"').strip("'")
+        if not cleaned:
+            raise ValueError("请输入或选择一个 .clip 文件路径")
+        clip = Path(cleaned)
+        if not clip.is_file():
+            raise FileNotFoundError(f"找不到文件：{clip}")
+
+        stat_pair = _safe_stat(clip)
+        if stat_pair is None:
+            raise OSError(f"无法读取文件信息：{clip}")
+
+        # Inspect metadata using cspf (strictly read-only)
+        anim_data = self.adapters.cspf_anim(clip)
+        timelines = _parse_timelines(anim_data)
+        if not timelines:
+            raise ValueError("这个 .clip 文件里没有动画时间轴（无法播放预览）")
+
+        canvas_info: dict[str, Any] = {}
+        try:
+            # ToolAdapters.cspf_inspect returns (layers_by_id, canvas_dict).
+            _, canvas_raw = self.adapters.cspf_inspect(clip)
+            canvas_info = {
+                "width": int(round(float(canvas_raw.get("width") or 0))),
+                "height": int(round(float(canvas_raw.get("height") or 0))),
+                "dpi": float(canvas_raw.get("dpi") or canvas_raw.get("resolution") or 0),
+            }
+        except Exception:
+            canvas_info = {}
+
+        # Choose timeline
+        chosen_tl = timelines[0]
+        if timeline_id is not None:
+            for tl in timelines:
+                if tl["main_id"] == timeline_id:
+                    chosen_tl = tl
+                    break
+
+        f_start = chosen_tl["start_frame"]
+        f_last = chosen_tl["last_frame"]
+        req_from = f_start if from_frame is None else max(f_start, min(f_last, int(from_frame)))
+        req_to = f_last if to_frame is None else max(req_from, min(f_last, int(to_frame)))
+
+        with self._lock:
+            self.clip_path = clip.resolve()
+            self.clip_stat = stat_pair
+            self.canvas = canvas_info
+            self.timelines = timelines
+            self.selected_timeline_id = chosen_tl["main_id"]
+            if camera is not None:
+                self.camera_enabled = bool(camera)
+            else:
+                self.camera_enabled = bool(chosen_tl.get("has_camera", True))
+            self.from_frame = req_from
+            self.to_frame = req_to
+            self.last_reload_reason = reason
+            self._save_recent_locked(str(self.clip_path))
+            self._start_render_locked(force=force)
+            return self.get_status()
+
+    def rerender(
+        self,
+        *,
+        timeline_id: int | None = None,
+        camera: bool | None = None,
+        from_frame: int | None = None,
+        to_frame: int | None = None,
+        force: bool = False,
+        reason: str = "更新预览参数",
+    ) -> dict[str, Any]:
+        with self._lock:
+            if self.clip_path is None:
+                raise ValueError("尚未打开任何 .clip 文件")
+            clip_path = self.clip_path
+            cur_tl = timeline_id if timeline_id is not None else self.selected_timeline_id
+            cur_cam = self.camera_enabled if camera is None else bool(camera)
+            cur_from = self.from_frame if from_frame is None else int(from_frame)
+            cur_to = self.to_frame if to_frame is None else int(to_frame)
+
+        # If timeline changed or force reload, re-inspect in case user edited fps/range in CSP
+        if force or (timeline_id is not None and timeline_id != self.selected_timeline_id):
+            return self.open_clip(
+                str(clip_path),
+                timeline_id=cur_tl,
+                camera=cur_cam,
+                from_frame=None if (timeline_id is not None and timeline_id != self.selected_timeline_id) else cur_from,
+                to_frame=None if (timeline_id is not None and timeline_id != self.selected_timeline_id) else cur_to,
+                force=force,
+                reason=reason,
+            )
+
+        with self._lock:
+            tl = self._get_selected_timeline_locked()
+            if tl is None:
+                raise ValueError("未找到选中的时间轴")
+            f_start = tl["start_frame"]
+            f_last = tl["last_frame"]
+            self.camera_enabled = cur_cam
+            self.from_frame = max(f_start, min(f_last, cur_from))
+            self.to_frame = max(self.from_frame, min(f_last, cur_to))
+            self.last_reload_reason = reason
+            self._start_render_locked(force=force)
+            return self.get_status()
+
+    def set_auto_watch(self, enabled: bool) -> dict[str, Any]:
+        with self._lock:
+            self.auto_watch = bool(enabled)
+            return self.get_status()
+
+    def _get_selected_timeline_locked(self) -> dict[str, Any] | None:
+        for tl in self.timelines:
+            if tl["main_id"] == self.selected_timeline_id:
+                return tl
+        return self.timelines[0] if self.timelines else None
+
+    def _start_render_locked(self, *, force: bool) -> None:
+        assert self.clip_path is not None and self.clip_stat is not None
+        assert self.selected_timeline_id is not None
+
+        self._cancel_active_proc_locked()
+        self._job_seq += 1
+        job_id = self._job_seq
+
+        render_scale = _auto_render_scale(self.canvas)
+        key = self._make_cache_key(
+            self.clip_path,
+            self.clip_stat,
+            self.selected_timeline_id,
+            self.from_frame,
+            self.to_frame,
+            self.camera_enabled,
+            render_scale,
+        )
+        cdir = self.cache_root / key
+        expected_total = max(1, self.to_frame - self.from_frame + 1)
+
+        self.cache_key = key
+        self.cache_dir = cdir
+        self.total_frames = expected_total
+        self.error_message = ""
+        self.render_started_at = time.monotonic()
+
+        # Instant cache hit!
+        marker = cdir / ".complete"
+        if not force and marker.is_file():
+            existing = _sorted_png_names(cdir)
+            if len(existing) >= expected_total:
+                self.frame_files = existing
+                self.status = "ready"
+                self.render_elapsed_ms = 0
+                self.revision += 1
+                return
+
+        if marker.exists():
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+        if cdir.exists():
+            shutil.rmtree(cdir, ignore_errors=True)
+        cdir.mkdir(parents=True, exist_ok=True)
+        self.frame_files = []
+        self.status = "rendering"
+        self.render_elapsed_ms = 0
+        self._prune_old_caches(key)
+
+        clip_path = self.clip_path
+        tl_id = self.selected_timeline_id
+        from_f = self.from_frame
+        to_f = self.to_frame
+        cam_flag = "yes" if self.camera_enabled else "no"
+        worker = threading.Thread(
+            target=self._run_cspf_frames,
+            args=(job_id, clip_path, cdir, tl_id, from_f, to_f, cam_flag, render_scale),
+            name=f"cspf-render-{job_id}",
+            daemon=True,
+        )
+        worker.start()
+
+    def _run_cspf_frames(
+        self,
+        job_id: int,
+        clip_path: Path,
+        cdir: Path,
+        tl_id: int,
+        from_f: int,
+        to_f: int,
+        cam_flag: str,
+        render_scale: float | None = None,
+    ) -> None:
+        t0 = time.monotonic()
+        procs: list[subprocess.Popen[bytes]] = []
+        parts: list[tuple[Path, int, int]] = []
+        try:
+            cspf = self.adapters.find_cspf()
+            total = to_f - from_f + 1
+            workers = 1 if render_scale is None or total < 4 else min(MAX_RENDER_WORKERS, max(1, total // 4))
+            for widx in range(workers):
+                start_off = total * widx // workers
+                end_off = total * (widx + 1) // workers  # exclusive
+                part_dir = cdir / f".part-{widx}"
+                part_dir.mkdir(parents=True, exist_ok=True)
+                cmd = [
+                    str(cspf),
+                    "frames",
+                    str(clip_path),
+                    str(part_dir),
+                    "--timeline",
+                    str(tl_id),
+                    "--from",
+                    # PreviewManager ranges are zero-based; cspf CLI frames use
+                    # CSP's one-based display frame numbers (first=1, last=end).
+                    str(from_f + start_off + 1),
+                    "--to",
+                    str(from_f + end_off),
+                    "--camera",
+                    cam_flag,
+            ]
+                if render_scale is not None:
+                    # Power-of-two low-quality proxy + reduced layer cache.
+                    cmd.extend(["--scale", f"{render_scale:.4f}".rstrip("0").rstrip("."), "--fast", "yes"])
+                procs.append(
+                    subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        creationflags=_NO_WINDOW,
+                    )
+                )
+                parts.append((part_dir, start_off, end_off))
+            with self._lock:
+                if job_id != self._job_seq:
+                    for proc in procs:
+                        if proc.poll() is None:
+                            proc.terminate()
+                    return
+                self._active_procs = list(procs)
+                self._active_proc = procs[0]
+
+            outputs: list[tuple[bytes, bytes]] = []
+            for proc in procs:
+                outputs.append(proc.communicate())
+            failures = [(i, proc.returncode) for i, proc in enumerate(procs) if proc.returncode != 0]
+
+            with self._lock:
+                if job_id != self._job_seq:
+                    return
+                if failures:
+                    self._active_proc = None
+                    self._active_procs = []
+                    widx, rc = failures[0]
+                    out_b, err_b = outputs[widx]
+                    err_txt = (_decode_bytes(err_b) or _decode_bytes(out_b)).strip()
+                    self.status = "error"
+                    self.error_message = f"cspf 渲染失败 (exit {rc})：{err_txt[:400]}"
+                    self.render_elapsed_ms = int((time.monotonic() - t0) * 1000)
+                    return
+
+            # Merge each worker's sequential 0000.png names back into global
+            # frame order.  Same-volume os.replace is effectively instantaneous.
+            for part_dir, start_off, end_off in parts:
+                names = _sorted_png_names(part_dir)
+                for local_idx, name in enumerate(names):
+                    if local_idx >= end_off - start_off:
+                        break
+                    shutil.move(str(part_dir / name), str(cdir / f"{start_off + local_idx:04d}.png"))
+                shutil.rmtree(part_dir, ignore_errors=True)
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+            with self._lock:
+                if job_id != self._job_seq:
+                    return
+                self._active_proc = None
+                self._active_procs = []
+
+                pngs = _sorted_png_names(cdir)
+                if len(pngs) < total:
+                    self.status = "error"
+                    self.error_message = f"cspf 仅生成 {len(pngs)}/{total} 帧预览图片。"
+                    self.render_elapsed_ms = elapsed_ms
+                    return
+
+                try:
+                    (cdir / ".complete").write_text(str(len(pngs)), encoding="utf-8")
+                except OSError:
+                    pass
+
+                self.frame_files = pngs
+                self.total_frames = len(pngs)
+                self.status = "ready"
+                self.render_elapsed_ms = elapsed_ms
+                self.revision += 1
+        except Exception as exc:
+            for proc in procs:
+                if proc.poll() is None:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            with self._lock:
+                if job_id != self._job_seq:
+                    return
+                self._active_proc = None
+                self._active_procs = []
+                self.status = "error"
+                self.error_message = f"渲染异常：{exc}"
+                self.render_elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+    def _watch_loop(self) -> None:
+        pending_stat: tuple[int, int] | None = None
+        pending_since: float = 0.0
+        while not self._stop_event.wait(0.8):
+            with self._lock:
+                if not self.auto_watch or self.clip_path is None:
+                    pending_stat = None
+                    continue
+                clip = self.clip_path
+                known_stat = self.clip_stat
+
+            cur_stat = _safe_stat(clip)
+            if cur_stat is None or cur_stat == known_stat:
+                pending_stat = None
+                continue
+
+            now = time.monotonic()
+            if cur_stat != pending_stat:
+                pending_stat = cur_stat
+                pending_since = now
+                continue
+
+            # File size & mtime have stayed stable for >= 0.5s -> safe to re-read!
+            if now - pending_since >= 0.5:
+                pending_stat = None
+                try:
+                    with self._lock:
+                        cur_tl = self.selected_timeline_id
+                        cur_cam = self.camera_enabled
+                        cur_from = self.from_frame
+                        cur_to = self.to_frame
+                    self.open_clip(
+                        str(clip),
+                        timeline_id=cur_tl,
+                        camera=cur_cam,
+                        from_frame=cur_from,
+                        to_frame=cur_to,
+                        reason="检测到 CSP 保存，已自动刷新",
+                    )
+                except Exception as exc:
+                    with self._lock:
+                        self.status = "error"
+                        self.error_message = f"自动刷新失败：{exc}"
+
+    def get_status(self) -> dict[str, Any]:
+        with self._lock:
+            rendered_count = len(self.frame_files)
+            if self.status == "rendering" and self.cache_dir and self.cache_dir.is_dir():
+                try:
+                    # Parallel workers write their contiguous chunks under
+                    # .part-N/ until the final merge, so count both.
+                    rendered_count = sum(1 for _ in self.cache_dir.rglob("*.png"))
+                except OSError:
+                    rendered_count = 0
+
+            tl = self._get_selected_timeline_locked()
+            return {
+                "status": self.status,
+                "error": self.error_message,
+                "revision": self.revision,
+                "reload_reason": self.last_reload_reason,
+                "clip_path": str(self.clip_path) if self.clip_path else "",
+                "clip_name": self.clip_path.name if self.clip_path else "",
+                "canvas": self.canvas,
+                "timelines": self.timelines,
+                "selected_timeline": tl,
+                "camera": self.camera_enabled,
+                "from_frame": self.from_frame,
+                "to_frame": self.to_frame,
+                "auto_watch": self.auto_watch,
+                "cache_key": self.cache_key,
+                "rendered_count": rendered_count,
+                "total_frames": self.total_frames,
+                "frames": self.frame_files if self.status == "ready" else [],
+                "render_elapsed_ms": self.render_elapsed_ms,
+                "recent": list(self._recent),
+            }
+
+    def resolve_frame_path(self, cache_key: str, filename: str) -> Path | None:
+        if not cache_key or "/" in cache_key or "\\" in cache_key or ".." in cache_key:
+            return None
+        if not filename or "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".png"):
+            return None
+        target = (self.cache_root / cache_key / filename).resolve()
+        if not str(target).startswith(str(self.cache_root)):
+            return None
+        return target if target.is_file() else None
+
+
+def _pick_clip_file_dialog(initial_dir: Path | None = None) -> str | None:
+    """Open a native OS file dialog in an isolated subprocess (safe from HTTP worker threads)."""
+    init_str = str(initial_dir) if initial_dir and initial_dir.is_dir() else ""
+    helper_code = (
+        "import sys, tkinter as tk\n"
+        "from tkinter import filedialog\n"
+        "init_dir = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None\n"
+        "root = tk.Tk()\n"
+        "root.withdraw()\n"
+        "try:\n"
+        "    root.attributes('-topmost', True)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "try:\n"
+        "    p = filedialog.askopenfilename(\n"
+        "        parent=root,\n"
+        "        title='选择要实时预览的 CSP 文件（.clip）',\n"
+        "        initialdir=init_dir,\n"
+        "        filetypes=[('Clip Studio Paint 文件', '*.clip'), ('所有文件', '*.*')],\n"
+        "    )\n"
+        "    if p:\n"
+        "        sys.stdout.buffer.write(p.encode('utf-8'))\n"
+        "        sys.stdout.buffer.flush()\n"
+        "finally:\n"
+        "    root.destroy()\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", helper_code, init_str],
+        capture_output=True,
+        timeout=300,
+        creationflags=_NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(err or f"file dialog exited with code {proc.returncode}")
+    picked = proc.stdout.decode("utf-8", errors="replace").strip()
+    return picked or None
+
+
+class DesktopLifecycle:
+    """Tracks browser app window heartbeats so --desktop exits cleanly when the window closes."""
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self._lock = threading.Lock()
+        self.started_at = time.monotonic()
+        self.connected = False
+        self.last_seen = time.monotonic()
+        self.goodbye_at: float | None = None
+
+    def touch(self) -> None:
+        with self._lock:
+            self.connected = True
+            self.last_seen = time.monotonic()
+            self.goodbye_at = None
+
+    def mark_goodbye(self) -> None:
+        with self._lock:
+            self.goodbye_at = time.monotonic()
+
+    def should_exit(self) -> bool:
+        if not self.enabled:
+            return False
+        now = time.monotonic()
+        with self._lock:
+            if self.goodbye_at is not None and (now - self.goodbye_at) >= 2.2:
+                return True
+            if self.connected and (now - self.last_seen) >= 12.0:
+                return True
+            if not self.connected and (now - self.started_at) >= 60.0:
+                return True
+        return False
+
+
+def _desktop_browser_candidates() -> list[tuple[str, Path]]:
+    """Return installed browser executables for the desktop shell, best first.
+
+    On this workstation Edge's browser process crashes when started in app mode
+    from the non-elevated desktop launcher (even with its own user-data-dir).
+    Chrome uses the same Chromium engine but is stable in this configuration, so
+    prefer Chrome and retain Edge as a fallback for machines without Chrome.
+    """
+    candidates: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+
+    def add(name: str, exe: Path | None) -> None:
+        if exe is None:
+            return
+        key = str(exe).casefold()
+        if key not in seen and exe.is_file():
+            seen.add(key)
+            candidates.append((name, exe))
+
+    if os.name == "nt":
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+
+        add("chrome", Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe" if local_app else None)
+        add("chrome", Path(pf) / "Google" / "Chrome" / "Application" / "chrome.exe")
+        add("chrome", Path(pf86) / "Google" / "Chrome" / "Application" / "chrome.exe")
+        add("edge", Path(pf86) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+        add("edge", Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+
+    for name in ("google-chrome", "chrome", "chromium", "microsoft-edge", "msedge"):
+        found = shutil.which(name)
+        if found:
+            add(name, Path(found))
+
+    return candidates
+
+
+def _launch_desktop_window(
+    url: str,
+    profile_dir: Path | None = None,
+    runtime_tmp: Path | None = None,
+) -> str | None:
+    """Launch a clean Chromium app window with an isolated, workspace-local profile.
+
+    Chrome is preferred (see ``_desktop_browser_candidates``).  Each browser gets
+    its own profile directory so a failed/old Edge profile can never poison the
+    working Chrome profile.  Browser TEMP/TMP also stays under ``out`` instead of
+    the user's %TEMP%.  Returns the browser kind that was launched, or ``None``
+    when only the system default-browser fallback was available.
+    """
+    extra_flags = [
+        f"--app={url}",
+        "--window-size=1280,820",
+        "--no-first-run",
+        "--disable-fre",
+        "--no-default-browser-check",
+        "--disable-background-mode",
+    ]
+    if os.name == "nt":
+        # On this workstation the Chromium sandbox fails to initialise when the
+        # browser is spawned from pythonw (the browser exits immediately with
+        # STATUS_BREAKPOINT and leaves a tiny Crashpad dump).  This window is a
+        # dedicated, isolated-profile shell that only loads the loopback-only
+        # previewer, so disable the incompatible sandbox to keep it launchable.
+        # ``--test-type`` suppresses Chrome's unsupported-flag warning infobar,
+        # leaving the same clean, toolbar-free app viewport as normal mode.
+        extra_flags.extend(["--no-sandbox", "--test-type"])
+    env = os.environ.copy()
+    if runtime_tmp is not None:
+        runtime_tmp.mkdir(parents=True, exist_ok=True)
+        env["TEMP"] = str(runtime_tmp)
+        env["TMP"] = str(runtime_tmp)
+
+    for kind, exe in _desktop_browser_candidates():
+        args = [str(exe), *extra_flags]
+        if profile_dir is not None:
+            browser_profile = profile_dir / kind
+            browser_profile.mkdir(parents=True, exist_ok=True)
+            args.append(f"--user-data-dir={browser_profile}")
+        try:
+            subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                creationflags=_NO_WINDOW,
+            )
+            return kind
+        except OSError:
+            pass
+
+    webbrowser.open(url)
+    return None
+
+
+def make_handler(
+    manager: PreviewManager,
+    ui_html_path: Path,
+    lifecycle: DesktopLifecycle | None = None,
+) -> type[BaseHTTPRequestHandler]:
+    class PreviewHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            # Keep terminal clean unless debugging
+            pass
+
+        def _send_json(self, payload: dict[str, Any], code: int = HTTPStatus.OK) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json_body(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length)
+            return json.loads(raw.decode("utf-8"))
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            if lifecycle is not None and path in ("/", "/index.html", "/api/status"):
+                lifecycle.touch()
+
+            if path in ("/", "/index.html"):
+                try:
+                    html = ui_html_path.read_bytes()
+                except OSError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            support_assets = {
+                "/support/wechat-reward.png": ("wechat-reward.png", "image/png"),
+                "/support/alipay-reward.jpg": ("alipay-reward.jpg", "image/jpeg"),
+            }
+            if path in support_assets:
+                filename, content_type = support_assets[path]
+                asset = Path(__file__).resolve().parents[2] / "docs" / "assets" / "support" / filename
+                try:
+                    data = asset.read_bytes()
+                except OSError:
+                    self.send_error(HTTPStatus.NOT_FOUND, "Support image not found")
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if path == "/api/status":
+                self._send_json({"ok": True, **manager.get_status()})
+                return
+
+            if path.startswith("/frames/"):
+                parts = path[len("/frames/") :].split("/")
+                if len(parts) == 2:
+                    cache_key = unquote(parts[0])
+                    filename = unquote(parts[1])
+                    fpath = manager.resolve_frame_path(cache_key, filename)
+                    if fpath is not None:
+                        data = fpath.read_bytes()
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "image/png")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.send_header("Cache-Control", "public, max-age=3600")
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                self.send_error(HTTPStatus.NOT_FOUND, "Frame not found")
+                return
+
+            self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            try:
+                body = self._read_json_body()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": f"无效请求体：{exc}"}, HTTPStatus.BAD_REQUEST)
+                return
+
+            try:
+                if path == "/api/pick-file":
+                    init_dir = (
+                        manager.clip_path.parent
+                        if manager.clip_path and manager.clip_path.parent.is_dir()
+                        else manager.bridge_root / "work" / "fixtures"
+                    )
+                    try:
+                        picked = _pick_clip_file_dialog(init_dir)
+                    except Exception as exc:
+                        self._send_json(
+                            {"ok": False, "error": f"无法打开系统文件框（可直接粘贴路径）：{exc}"},
+                            HTTPStatus.OK,
+                        )
+                        return
+                    if not picked:
+                        self._send_json({"ok": True, "cancelled": True})
+                        return
+                    st = manager.open_clip(picked, reason="打开文件")
+                    self._send_json({"ok": True, "cancelled": False, **st})
+                    return
+
+                if path == "/api/open":
+                    st = manager.open_clip(
+                        str(body.get("path") or ""),
+                        timeline_id=body.get("timeline_id"),
+                        camera=body.get("camera"),
+                        from_frame=body.get("from_frame"),
+                        to_frame=body.get("to_frame"),
+                        reason="打开文件",
+                    )
+                    self._send_json({"ok": True, **st})
+                    return
+
+                if path == "/api/render":
+                    st = manager.rerender(
+                        timeline_id=body.get("timeline_id"),
+                        camera=body.get("camera"),
+                        from_frame=body.get("from_frame"),
+                        to_frame=body.get("to_frame"),
+                        force=bool(body.get("force", False)),
+                        reason=str(body.get("reason") or "更新预览参数"),
+                    )
+                    self._send_json({"ok": True, **st})
+                    return
+
+                if path == "/api/watch":
+                    st = manager.set_auto_watch(bool(body.get("enabled", True)))
+                    self._send_json({"ok": True, **st})
+                    return
+
+                if path == "/api/heartbeat":
+                    if lifecycle is not None:
+                        lifecycle.touch()
+                    self._send_json({"ok": True})
+                    return
+
+                if path == "/api/goodbye":
+                    if lifecycle is not None:
+                        lifecycle.mark_goodbye()
+                    self._send_json({"ok": True})
+                    return
+
+                self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")
+            except (ValueError, FileNotFoundError, OSError, CspaeError) as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.OK)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": f"服务异常：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    return PreviewHandler
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CSP Live GPU Previewer")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8765, help="Bind port (default 8765)")
+    parser.add_argument("--clip", default="", help="Optional .clip file to open immediately")
+    parser.add_argument("--open-browser", action="store_true", help="Open browser automatically")
+    parser.add_argument("--desktop", action="store_true", help="Run as standalone desktop app window and exit on window close")
+    args = parser.parse_args(argv)
+
+    bridge_root = Path(__file__).resolve().parents[2]
+    ui_html = Path(__file__).resolve().parent / "ui.html"
+    manager = PreviewManager(bridge_root)
+    lifecycle = DesktopLifecycle(enabled=bool(args.desktop))
+
+    if args.clip:
+        try:
+            manager.open_clip(args.clip, reason="启动加载")
+        except Exception as exc:
+            if sys.stderr is not None:
+                print(f"[警告] 初始文件打开失败：{exc}", file=sys.stderr)
+
+    handler_cls = make_handler(manager, ui_html, lifecycle=lifecycle)
+    # Try preferred port, fall back to ephemeral port if busy
+    try:
+        httpd = ThreadingHTTPServer((args.host, args.port), handler_cls)
+    except OSError:
+        httpd = ThreadingHTTPServer((args.host, 0), handler_cls)
+
+    actual_port = httpd.server_address[1]
+    url = f"http://{args.host}:{actual_port}/"
+    if not args.desktop and sys.stdout is not None:
+        print(f"CSP 流畅预览器已启动：{url}")
+        print("提示：在 CSP 中按 Ctrl+S 保存后，预览器会自动刷新；按 Ctrl+C 可停止服务。")
+
+    if args.desktop:
+        profile_dir = manager.bridge_root / "out" / "preview-app-profile"
+        runtime_tmp = manager.bridge_root / "out" / "preview-app-runtime"
+        threading.Timer(0.25, lambda: _launch_desktop_window(url, profile_dir, runtime_tmp)).start()
+
+        def _desktop_watchdog() -> None:
+            while not manager._stop_event.wait(0.8):
+                if lifecycle.should_exit():
+                    httpd.shutdown()
+                    return
+
+        threading.Thread(target=_desktop_watchdog, name="desktop-watchdog", daemon=True).start()
+    elif args.open_browser:
+        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        if not args.desktop and sys.stdout is not None:
+            print("\n正在关闭预览器…")
+    finally:
+        manager.shutdown()
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
