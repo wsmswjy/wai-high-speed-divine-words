@@ -35,6 +35,8 @@
 - **界面**：鼠标左键直接拖动画面即可平移（无需按空格，播放中也能拖动）；滚轮以鼠标位置为中心缩放；双击恢复 100%；空格播放/暂停（点过底部进度条后仍可直接按空格）；左右键逐帧；Home/End 首尾；帧号从 1 开始。关闭「循环」时播放到末帧自动暂停，再按播放会从第 1 帧重新开始。
 - **监听保存**：在 CSP 中 Ctrl+S 保存后自动重新读取并刷新。
 - **可选支持作者**：顶栏「♥ 支持作者」才会打开弹窗，含微信赞赏码、支付宝收款码、作者的 GitHub 主页与推荐工具「歪的魔幻轮盘」；不自动弹、不影响播放、不支持也不影响任何功能。
+- **便携包文件选择框修复**：Windows 原生 `GetOpenFileNameW` 通过临时独立子进程调用，不依赖官方嵌入式 Python 缺少的 tkinter；Win32 失败时回退 PowerShell 系统文件框，仍可直接粘贴路径。
+- **诊断日志**：顶栏「导出日志」按当前界面语言生成 `.txt`，含系统/Python/cspf/浏览器和最近渲染事件；只写运行时诊断，不含 `.clip` 画作或图层像素。日志含本机路径与文件名，分享前请自行检查。
 
 ## 本机实测
 
@@ -117,8 +119,8 @@ cargo build --release -p cspf
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
-  -PortableZip "wai-high-speed-divine-words-v1.1.6-windows-x64-portable.zip" `
-  -OutputExe "wai-high-speed-divine-words-v1.1.6-windows-x64-setup.exe"
+  -PortableZip "wai-high-speed-divine-words-v1.1.7-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.7-windows-x64-setup.exe"
 ```
 
 构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。

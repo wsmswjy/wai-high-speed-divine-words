@@ -17,19 +17,19 @@
 
 ```powershell
 .\build_installer.ps1 `
-  -PortableZip "out\packaging\deliverables\wai-high-speed-divine-words-v1.1.6-windows-x64-portable.zip" `
-  -OutputExe "out\packaging\deliverables\wai-high-speed-divine-words-v1.1.6-windows-x64-setup.exe" `
+  -PortableZip "out\packaging\deliverables\wai-high-speed-divine-words-v1.1.7-windows-x64-portable.zip" `
+  -OutputExe "out\packaging\deliverables\wai-high-speed-divine-words-v1.1.7-windows-x64-setup.exe" `
   -SmokeTest
 ```
 
 该脚本会：
 1. 自动调用系统自带的 `.NET Framework 4.x` `csc.exe`（`/platform:x64 /win32manifest:app.manifest`）将便携包内嵌为 `WaiPreview.payload.zip`；
-2. 生成 `wai-high-speed-divine-words-v1.1.6-windows-x64-setup.exe` 与 `SHA256SUMS.txt`；
+2. 生成 `wai-high-speed-divine-words-v1.1.7-windows-x64-setup.exe` 与 `SHA256SUMS.txt`；
 3. `-SmokeTest` 会自动测试**含中文的非 ASCII 路径**静默安装 → 验证内置 `python.exe csp_preview.py --help` → 静默卸载并确认目录已清除。
 
 ## 3. 真实用户桌面验收清单（在普通非沙箱会话中双击一次）
 
-请在普通桌面资源管理器中直接双击 `wai-high-speed-divine-words-v1.1.6-windows-x64-setup.exe` 验证：
+请在普通桌面资源管理器中直接双击 `wai-high-speed-divine-words-v1.1.7-windows-x64-setup.exe` 验证：
 1. **无 UAC 管理员弹窗**（直接弹出深色中文安装窗口）；
 2. 点击「立即安装」，进度条流畅走到 100%，无任何警告弹窗；
 3. 桌面与开始菜单出现中文快捷方式 **「歪的高速神言」**，双击能直接拉起独立窗口；
@@ -45,9 +45,9 @@ iscc /DSourceDir="wai-high-speed-divine-words" wai-installer.iss
 
 ## 5. GitHub Release 命名、资产清单与 SmartScreen 建议文案
 
-**建议随 v1.1.6 Release 一起上传 3 个文件**：
-- `wai-high-speed-divine-words-v1.1.6-windows-x64-portable.zip`（免安装便携版）
-- `wai-high-speed-divine-words-v1.1.6-windows-x64-setup.exe`（Windows 安装版，无需管理员权限）
+**建议随 v1.1.7 Release 一起上传 3 个文件**：
+- `wai-high-speed-divine-words-v1.1.7-windows-x64-portable.zip`（免安装便携版）
+- `wai-high-speed-divine-words-v1.1.7-windows-x64-setup.exe`（Windows 安装版，无需管理员权限）
 - `SHA256SUMS.txt`（由 `build_installer.ps1` 自动生成，方便用户核对校验和）
 
 **建议补充到 `README.md`「下载与使用」里的 SmartScreen 与快捷方式说明**：

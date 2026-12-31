@@ -1,4 +1,4 @@
-"""Local HTTP server and background render manager for CSP Live GPU Previewer.
+﻿"""Local HTTP server and background render manager for CSP Live GPU Previewer.
 
 Strictly read-only on source .clip files. All rendered frame caches are written
 exclusively inside <bridge_root>/out/preview-cache/ (never %TEMP%).
@@ -8,8 +8,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import datetime
 import os
+import platform
 import shutil
+from collections import deque
 import subprocess
 import sys
 import threading
@@ -32,6 +35,20 @@ MAX_RECENT_FILES = 10
 # measured about 33 s for the 75-frame full-canvas project (vs ~100 s single)
 # while keeping aggregate working set near 6 GiB.
 MAX_RENDER_WORKERS = 6
+MAX_DIAG_LOGS = 400
+_DIAG_LOCK = threading.Lock()
+_DIAG_LOGS: deque[str] = deque(maxlen=MAX_DIAG_LOGS)
+
+
+def _diag_log(category: str, message: str) -> None:
+    """Append a timestamped diagnostic line to the in-memory ring buffer."""
+    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean = " | ".join(str(message).splitlines()).strip()
+    if len(clean) > 1200:
+        clean = clean[:1200] + "...(truncated)"
+    line = f"[{ts}] [{category}] {clean}"
+    with _DIAG_LOCK:
+        _DIAG_LOGS.append(line)
 
 
 def _sorted_png_names(directory: Path) -> list[str]:
@@ -288,6 +305,7 @@ class PreviewManager:
             target=self._watch_loop, name="clip-file-watcher", daemon=True
         )
         self._watcher_thread.start()
+        _diag_log("init", f"PreviewManager started (python={sys.version.split()[0]}, exe={sys.executable})")
 
     def shutdown(self) -> None:
         self._stop_event.set()
@@ -594,6 +612,13 @@ class PreviewManager:
         self.frame_files = []
         self.status = "rendering"
         self.render_elapsed_ms = 0
+        _diag_log(
+            "render",
+            f"start job={job_id} file={self.clip_path.name} canvas={self.canvas} "
+            f"tl={self.selected_timeline_id} range={self.from_frame}..{self.to_frame} "
+            f"cam={self.camera_enabled} clarity={self.clarity} scale={render_scale} "
+            f"max_workers={max_workers} capped={capped} reason={self.last_reload_reason}",
+        )
         self._prune_old_caches(key)
 
         clip_path = self.clip_path
@@ -690,6 +715,7 @@ class PreviewManager:
                     err_txt = (_decode_bytes(err_b) or _decode_bytes(out_b)).strip()
                     self.status = "error"
                     self.error_message = f"cspf 渲染失败 (exit {rc})：{err_txt[:400]}"
+                    _diag_log("cspf_error", f"job={job_id} worker={widx} exit={rc} msg={err_txt[:800]}")
                     self.render_elapsed_ms = int((time.monotonic() - t0) * 1000)
                     return
 
@@ -727,6 +753,7 @@ class PreviewManager:
                 self.status = "ready"
                 self.render_elapsed_ms = elapsed_ms
                 self.revision += 1
+                _diag_log("render_done", f"job={job_id} frames={len(pngs)} elapsed_ms={elapsed_ms}")
         except Exception as exc:
             for proc in procs:
                 if proc.poll() is None:
@@ -741,6 +768,7 @@ class PreviewManager:
                 self._active_procs = []
                 self.status = "error"
                 self.error_message = f"渲染异常：{exc}"
+                _diag_log("render_exc", f"job={job_id} {type(exc).__name__}: {exc}")
                 self.render_elapsed_ms = int((time.monotonic() - t0) * 1000)
 
     def _watch_loop(self) -> None:
@@ -838,10 +866,214 @@ class PreviewManager:
             return None
         return target if target.is_file() else None
 
+    def build_diagnostic_report(self, client_info: dict[str, Any] | None = None) -> str:
+        """Build a privacy-safe plain-text diagnostic log for troubleshooting."""
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            cspf_path = self.adapters.find_cspf()
+            cspf_desc = f"{cspf_path} (exists={cspf_path.is_file()})"
+        except Exception as exc:
+            cspf_desc = f"NOT FOUND ({exc})"
+
+        try:
+            import ctypes as _ct  # noqa: F401
+            has_ctypes = True
+        except Exception:
+            has_ctypes = False
+        try:
+            import tkinter as _tk  # noqa: F401
+            has_tkinter = True
+        except Exception:
+            has_tkinter = False
+
+        browsers = [f"{kind}:{exe.name}" for kind, exe in _desktop_browser_candidates()]
+        st = self.get_status()
+        cinfo = client_info or {}
+
+        lines = [
+            "=== 歪的高速神言 · 诊断日志 (Diagnostic Report) ===",
+            f"Generated At: {now_str}",
+            "Privacy Note: This report contains runtime diagnostics only (no .clip artwork or layer data).",
+            "",
+            "[Environment]",
+            f"OS / Platform : {platform.platform()} (os.name={os.name})",
+            f"Python Version: {sys.version.replace(chr(10), ' ')}",
+            f"Python Exe    : {sys.executable}",
+            f"Stdlib Checks : ctypes={has_ctypes}, tkinter={has_tkinter}",
+            f"cspf Binary   : {cspf_desc}",
+            f"Browsers Found: {', '.join(browsers) if browsers else '(none detected)'}",
+            "",
+            "[Previewer State]",
+            f"Status        : {st.get('status')}",
+            f"Last Error    : {st.get('error') or '(none)'}",
+            f"Clip Name     : {st.get('clip_name') or '(none)'}",
+            f"Canvas        : {st.get('canvas')}",
+            f"Timeline      : {st.get('selected_timeline')}",
+            f"Frame Range   : {st.get('from_frame')}..{st.get('to_frame')} (total={st.get('total_frames')})",
+            f"Camera / Watch: camera={st.get('camera')}, auto_watch={st.get('auto_watch')}",
+            f"Clarity       : mode={st.get('clarity')}, scale={st.get('render_scale')}, capped={st.get('clarity_capped')}",
+            f"Last Render ms: {st.get('render_elapsed_ms')}",
+            f"Reload Reason : {st.get('reload_reason_code')} ({st.get('reload_reason')})",
+        ]
+
+        if cinfo:
+            lines.extend([
+                "",
+                "[Client / Browser]",
+                f"UI Language   : {cinfo.get('lang', '')}",
+                f"Viewport      : {cinfo.get('viewport', '')}",
+                f"User-Agent    : {cinfo.get('user_agent', '')}",
+            ])
+            clogs = cinfo.get("client_logs") or []
+            if isinstance(clogs, list) and clogs:
+                lines.append("Recent Client Errors / Events:")
+                for item in clogs[-60:]:
+                    lines.append(f"  {item}")
+
+        lines.extend(["", "[Server Event Log]"])
+        with _DIAG_LOCK:
+            if _DIAG_LOGS:
+                lines.extend(_DIAG_LOGS)
+            else:
+                lines.append("(no server log entries yet)")
+        lines.append("")
+        return "\n".join(lines)
+
+
+def _pick_clip_file_dialog_win32(init_str: str) -> str | None:
+    """Native Windows file picker via comdlg32 GetOpenFileNameW (no tkinter needed).
+
+    Runs in an isolated Python subprocess so it works cleanly inside Python's
+    official Windows Embeddable runtime (which omits tkinter) without touching
+    the HTTP server's working directory or thread UI state.
+    """
+    helper_code = (
+        "import ctypes, sys\n"
+        "from ctypes import wintypes\n"
+        "init_dir = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None\n"
+        "try:\n"
+        "    ctypes.windll.shcore.SetProcessDpiAwareness(2)\n"
+        "except Exception:\n"
+        "    try:\n"
+        "        ctypes.windll.user32.SetProcessDPIAware()\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "class OPENFILENAMEW(ctypes.Structure):\n"
+        "    _fields_ = [\n"
+        "        ('lStructSize', wintypes.DWORD),\n"
+        "        ('hwndOwner', wintypes.HWND),\n"
+        "        ('hInstance', wintypes.HINSTANCE),\n"
+        "        ('lpstrFilter', wintypes.LPCWSTR),\n"
+        "        ('lpstrCustomFilter', wintypes.LPWSTR),\n"
+        "        ('nMaxCustFilter', wintypes.DWORD),\n"
+        "        ('nFilterIndex', wintypes.DWORD),\n"
+        "        ('lpstrFile', wintypes.LPWSTR),\n"
+        "        ('nMaxFile', wintypes.DWORD),\n"
+        "        ('lpstrFileTitle', wintypes.LPWSTR),\n"
+        "        ('nMaxFileTitle', wintypes.DWORD),\n"
+        "        ('lpstrInitialDir', wintypes.LPCWSTR),\n"
+        "        ('lpstrTitle', wintypes.LPCWSTR),\n"
+        "        ('Flags', wintypes.DWORD),\n"
+        "        ('nFileOffset', wintypes.WORD),\n"
+        "        ('nFileExtension', wintypes.WORD),\n"
+        "        ('lpstrDefExt', wintypes.LPCWSTR),\n"
+        "        ('lCustData', wintypes.LPARAM),\n"
+        "        ('lpfnHook', ctypes.c_void_p),\n"
+        "        ('lpTemplateName', wintypes.LPCWSTR),\n"
+        "        ('pvReserved', ctypes.c_void_p),\n"
+        "        ('dwReserved', wintypes.DWORD),\n"
+        "        ('FlagsEx', wintypes.DWORD),\n"
+        "    ]\n"
+        "user32 = ctypes.windll.user32\n"
+        "comdlg32 = ctypes.windll.comdlg32\n"
+        "comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]\n"
+        "comdlg32.GetOpenFileNameW.restype = wintypes.BOOL\n"
+        "comdlg32.CommDlgExtendedError.restype = wintypes.DWORD\n"
+        "owner = user32.CreateWindowExW(0x00000008, 'STATIC', '', 0, 0, 0, 0, 0, None, None, None, None)\n"
+        "try:\n"
+        "    file_buf = ctypes.create_unicode_buffer(32768)\n"
+        "    # Keep filter_buf alive: embedded NULs would be truncated if passed as plain LPCWSTR str.\n"
+        "    filter_str = chr(0).join(['Clip Studio Paint (*.clip)', '*.clip', 'All Files (*.*)', '*.*', ''])\n"
+        "    filter_buf = ctypes.create_unicode_buffer(filter_str)\n"
+        "    ofn = OPENFILENAMEW()\n"
+        "    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)\n"
+        "    ofn.hwndOwner = owner\n"
+        "    ofn.lpstrFilter = ctypes.cast(filter_buf, wintypes.LPCWSTR)\n"
+        "    ofn.nFilterIndex = 1\n"
+        "    ofn.lpstrFile = ctypes.cast(file_buf, wintypes.LPWSTR)\n"
+        "    ofn.nMaxFile = len(file_buf)\n"
+        "    if init_dir:\n"
+        "        ofn.lpstrInitialDir = init_dir\n"
+        "    ofn.lpstrTitle = '选择要实时预览的 CSP 文件（.clip）'\n"
+        "    # OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY\n"
+        "    ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008 | 0x00000004\n"
+        "    if comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):\n"
+        "        sys.stdout.buffer.write(file_buf.value.encode('utf-8'))\n"
+        "        sys.stdout.buffer.flush()\n"
+        "    else:\n"
+        "        err_code = comdlg32.CommDlgExtendedError()\n"
+        "        if err_code:\n"
+        "            print(f'CommDlgExtendedError: 0x{err_code:04x}', file=sys.stderr)\n"
+        "            sys.exit(2)\n"
+        "finally:\n"
+        "    if owner:\n"
+        "        user32.DestroyWindow(owner)\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", helper_code, init_str],
+        capture_output=True,
+        timeout=300,
+        creationflags=_NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(err or f"win32 file dialog exited with code {proc.returncode}")
+    picked = proc.stdout.decode("utf-8", errors="replace").strip()
+    return picked or None
+
+
+def _pick_clip_file_dialog_powershell(init_str: str) -> str | None:
+    """Fallback Windows file picker via PowerShell System.Windows.Forms.OpenFileDialog."""
+    ps_script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$f = New-Object System.Windows.Forms.Form; "
+        "$f.TopMost = $true; $f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point(-32000,-32000); "
+        "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+        "$dlg.Title = '选择要实时预览的 CSP 文件（.clip）'; "
+        "$dlg.Filter = 'Clip Studio Paint (*.clip)|*.clip|All Files (*.*)|*.*'; "
+        "if ($env:WAI_INIT_DIR -and (Test-Path -LiteralPath $env:WAI_INIT_DIR)) { $dlg.InitialDirectory = $env:WAI_INIT_DIR }; "
+        "if ($dlg.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($dlg.FileName) }; "
+        "$f.Dispose()"
+    )
+    env = os.environ.copy()
+    env["WAI_INIT_DIR"] = init_str
+    proc = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_script],
+        capture_output=True,
+        timeout=300,
+        env=env,
+        creationflags=_NO_WINDOW,
+    )
+    if proc.returncode != 0:
+        err = _decode_bytes(proc.stderr).strip()
+        raise RuntimeError(err or f"powershell file dialog exited with code {proc.returncode}")
+    picked = proc.stdout.decode("utf-8", errors="replace").strip()
+    return picked or None
+
 
 def _pick_clip_file_dialog(initial_dir: Path | None = None) -> str | None:
     """Open a native OS file dialog in an isolated subprocess (safe from HTTP worker threads)."""
     init_str = str(initial_dir) if initial_dir and initial_dir.is_dir() else ""
+    if os.name == "nt":
+        try:
+            return _pick_clip_file_dialog_win32(init_str)
+        except Exception as win32_exc:
+            try:
+                return _pick_clip_file_dialog_powershell(init_str)
+            except Exception as ps_exc:
+                raise RuntimeError(f"Win32({win32_exc}); PowerShell({ps_exc})") from ps_exc
+
     helper_code = (
         "import sys, tkinter as tk\n"
         "from tkinter import filedialog\n"
@@ -1081,6 +1313,18 @@ def make_handler(
                 self._send_json({"ok": True, **manager.get_status()})
                 return
 
+            if path == "/api/export-log":
+                report = manager.build_diagnostic_report().encode("utf-8")
+                ts_name = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="wai-preview-log-{ts_name}.txt"')
+                self.send_header("Content-Length", str(len(report)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(report)
+                return
+
             if path.startswith("/frames/"):
                 parts = path[len("/frames/") :].split("/")
                 if len(parts) == 2:
@@ -1121,6 +1365,7 @@ def make_handler(
                     try:
                         picked = _pick_clip_file_dialog(init_dir)
                     except Exception as exc:
+                        _diag_log("pick_file_error", f"{type(exc).__name__}: {exc}")
                         self._send_json(
                             {"ok": False, "error": f"无法打开系统文件框（可直接粘贴路径）：{exc}"},
                             HTTPStatus.OK,
@@ -1167,6 +1412,19 @@ def make_handler(
                     self._send_json({"ok": True, **st})
                     return
 
+                if path == "/api/export-log":
+                    _diag_log("export_log", f"user exported diagnostic log (lang={body.get('lang', '')})")
+                    report = manager.build_diagnostic_report(client_info=body).encode("utf-8")
+                    ts_name = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Disposition", f'attachment; filename="wai-preview-log-{ts_name}.txt"')
+                    self.send_header("Content-Length", str(len(report)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(report)
+                    return
+
                 if path == "/api/watch":
                     st = manager.set_auto_watch(bool(body.get("enabled", True)))
                     self._send_json({"ok": True, **st})
@@ -1188,6 +1446,7 @@ def make_handler(
             except (ValueError, FileNotFoundError, OSError, CspaeError) as exc:
                 self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.OK)
             except Exception as exc:
+                _diag_log("http_error", f"POST {path} -> {type(exc).__name__}: {exc}")
                 self._send_json({"ok": False, "error": f"服务异常：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     return PreviewHandler

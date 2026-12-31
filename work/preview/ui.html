@@ -436,6 +436,7 @@
       <option value="fr">Français</option>
     </select>
     <button class="btn tutorial-trigger" id="btnTutorial" data-i18n="btnTutorial" data-i18n-title="btnTutorialTitle" title="查看使用教程与快捷键说明" aria-haspopup="dialog" aria-controls="tutorialModal" aria-expanded="false">? 使用教程</button>
+    <button class="btn" id="btnExportLog" data-i18n="btnExportLog" data-i18n-title="btnExportLogTitle" title="导出本地诊断日志（不含 .clip 画作），方便发给作者排查问题">导出日志</button>
     <button class="btn support-trigger" id="btnSupport" data-i18n="btnSupport" data-i18n-title="btnSupportTitle" title="自愿支持作者，不影响任何功能" aria-haspopup="dialog" aria-controls="supportModal" aria-expanded="false">♥ 支持作者</button>
     <div class="status-pill" id="statusPill">就绪</div>
   </div>
@@ -722,7 +723,11 @@
       supportWheelStrong: "推荐工具 · 歪的魔幻轮盘 ↗",
       supportWheelDesc: "和 CLIP STUDIO PAINT 联动的 Windows 圆盘快捷键工具",
       supportFoot: "点二维码可看原图放大。感谢每一份支持，也感谢每一个 Star、Issue 和反馈。<br/>署名：为什么是歪酱 · DeepSeek 与 Gemini",
-      btnSupportDismiss: "暂不支持，继续预览"
+      btnSupportDismiss: "暂不支持，继续预览",
+      btnExportLog: "导出日志",
+      btnExportLogTitle: "导出本地诊断日志（不含 .clip 画作），方便发给作者排查问题",
+      toastLogExported: "已导出诊断日志，可直接发给作者排查问题",
+      toastLogExportFailed: "导出日志失败："
     },
     "ja": {
       pageTitle: "歪的高速神言 · CSP 高速プレビューア",
@@ -850,7 +855,11 @@
       supportWheelStrong: "おすすめツール · 歪的魔幻轮盘 (Wai Magic Wheel) ↗",
       supportWheelDesc: "CLIP STUDIO PAINT 連携の Windows ラジアルショートカットツール",
       supportFoot: "QR コードをクリックすると拡大表示できます。ご支援・Star・Issue・フィードバックに感謝します。<br/>クレジット：为什么是歪酱 · DeepSeek & Gemini",
-      btnSupportDismiss: "今は支援せずプレビューへ戻る"
+      btnSupportDismiss: "今は支援せずプレビューへ戻る",
+      btnExportLog: "ログ出力",
+      btnExportLogTitle: "ローカル診断ログを出力（.clip 作品データは含まれません）",
+      toastLogExported: "診断ログを保存しました。作者への報告に添付できます",
+      toastLogExportFailed: "ログの出力に失敗しました："
     },
     "en": {
       pageTitle: "Wai High-Speed Divine Words · CSP Live Previewer",
@@ -978,7 +987,11 @@
       supportWheelStrong: "Recommended · Wai Magic Wheel (歪的魔幻轮盘) ↗",
       supportWheelDesc: "Windows radial shortcut wheel built for CLIP STUDIO PAINT",
       supportFoot: "Click either QR code to enlarge. Thank you for every tip, Star, Issue, and piece of feedback.<br/>Credits: 为什么是歪酱 · DeepSeek & Gemini",
-      btnSupportDismiss: "Not now, back to preview"
+      btnSupportDismiss: "Not now, back to preview",
+      btnExportLog: "Export Log",
+      btnExportLogTitle: "Export local diagnostic log (no .clip artwork included) for troubleshooting",
+      toastLogExported: "Diagnostic log exported—you can send this file for troubleshooting",
+      toastLogExportFailed: "Failed to export log: "
     },
     "fr": {
       pageTitle: "Wai High-Speed Divine Words · Visionneuse CSP rapide",
@@ -1106,7 +1119,11 @@
       supportWheelStrong: "Outil recommandé · Wai Magic Wheel (歪的魔幻轮盘) ↗",
       supportWheelDesc: "Roue de raccourcis Windows conçue pour CLIP STUDIO PAINT",
       supportFoot: "Cliquez sur un QR code pour l'agrandir. Merci pour chaque don, Star, Issue et retour.<br/>Crédits : 为什么是歪酱 · DeepSeek & Gemini",
-      btnSupportDismiss: "Pas maintenant, retour à l'aperçu"
+      btnSupportDismiss: "Pas maintenant, retour à l'aperçu",
+      btnExportLog: "Exporter le journal",
+      btnExportLogTitle: "Exporter un journal de diagnostic local (sans aucune image .clip)",
+      toastLogExported: "Journal de diagnostic exporté — vous pouvez l'envoyer pour aide",
+      toastLogExportFailed: "Échec de l'exportation du journal : "
     }
   };
 
@@ -1216,7 +1233,20 @@
     clipName: "",
     isPolling: false,
     lastShownError: "",
+    clientLogs: [],
   };
+
+  function pushClientLog(level, msg) {
+    const ts = new Date().toISOString();
+    state.clientLogs.push(`[${ts}] [${level}] ${String(msg || "").slice(0, 600)}`);
+    if (state.clientLogs.length > 60) state.clientLogs.shift();
+  }
+  window.addEventListener("error", (e) => {
+    pushClientLog("js_error", `${e.message || "error"} @ ${e.filename || ""}:${e.lineno || 0}`);
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    pushClientLog("promise_reject", e.reason ? String(e.reason) : "unhandled rejection");
+  });
 
   // Display-only viewport transform.  Frames on disk/bitmaps are never resampled
   // here; zoom/pan just changes how the stage canvas is presented.
@@ -1261,6 +1291,7 @@
 
   let toastTimer = null;
   function showToast(msg, isError = false) {
+    if (isError) pushClientLog("ui_error", msg);
     const el = $("toast");
     el.textContent = msg;
     el.className = "toast" + (isError ? " error" : "");
@@ -1775,6 +1806,42 @@
 
   $("langSelect").addEventListener("change", (e) => {
     applyLanguage(e.target.value, true);
+  });
+
+  $("btnExportLog").addEventListener("click", async () => {
+    const btn = $("btnExportLog");
+    btn.disabled = true;
+    try {
+      const resp = await fetch("/api/export-log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lang: state.lang,
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+          user_agent: navigator.userAgent || "",
+          client_logs: state.clientLogs,
+        }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const textLog = await resp.text();
+      const cd = resp.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="([^"]+)"/);
+      const fname = m ? m[1] : `wai-preview-log-${Date.now()}.txt`;
+      const blob = new Blob([textLog], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast(t("toastLogExported"));
+    } catch (err) {
+      showToast(t("toastLogExportFailed") + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $("claritySelect").addEventListener("change", async (e) => {

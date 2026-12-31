@@ -9,7 +9,7 @@
 
 #define AppName "歪的高速神言"
 #define AppFullName "歪的高速神言 · CSP 流畅预览器"
-#define AppVersion "1.1.6"
+#define AppVersion "1.1.7"
 #define AppPublisher "为什么是歪酱"
 #define AppURL "https://github.com/wsmswjy/wai-high-speed-divine-words"
 
