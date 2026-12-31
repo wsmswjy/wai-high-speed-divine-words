@@ -1,4 +1,4 @@
-﻿"""Local HTTP server and background render manager for CSP Live GPU Previewer.
+"""Local HTTP server and background render manager for CSP Live GPU Previewer.
 
 Strictly read-only on source .clip files. All rendered frame caches are written
 exclusively inside <bridge_root>/out/preview-cache/ (never %TEMP%).
@@ -22,7 +22,14 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+import re
+import uuid
+from urllib.parse import parse_qs, unquote, urlparse
+
+try:
+    import sqlite3
+except Exception:
+    sqlite3 = None  # type: ignore[assignment]
 
 from work.cspae.adapters import ToolAdapters
 from work.cspae.core import CspaeError
@@ -30,6 +37,10 @@ from work.cspae.core import CspaeError
 MAX_CACHE_DIRS = 6
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MAX_RECENT_FILES = 10
+MAX_MERGED_RECENT = 20
+MAX_DROP_COPIES = 6
+MAX_DROP_UPLOAD_BYTES = 1024 * 1024 * 1024  # 1 GiB hard cap for local drop copy
+CSP_SYNC_MIN_INTERVAL_S = 2.0
 # Rendering a full canvas is well parallelizable because each worker reads
 # the immutable clip and writes its own contiguous frame range.  Six workers
 # measured about 33 s for the 75-frame full-canvas project (vs ~100 s single)
@@ -49,6 +60,216 @@ def _diag_log(category: str, message: str) -> None:
     line = f"[{ts}] [{category}] {clean}"
     with _DIAG_LOCK:
         _DIAG_LOGS.append(line)
+
+
+
+_FILEPATH_COL_RE = re.compile(r"filepath(\d+)$", re.IGNORECASE)
+_SAFE_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def _sanitize_drop_filename(raw_name: str) -> str:
+    """Extract a safe .clip basename with zero path-traversal components."""
+    base = Path(str(raw_name or "").replace("\\", "/")).name.strip()
+    base = _SAFE_FILENAME_RE.sub("_", base).strip(". ")
+    if not base:
+        base = "dropped.clip"
+    if not base.lower().endswith(".clip"):
+        raise ValueError("仅支持拖入 .clip 文件")
+    if len(base) > 120:
+        base = base[:115] + ".clip"
+    return base
+
+
+def _discover_csp_recent_dbs() -> list[Path]:
+    """Locate Clip Studio Paint's read-only RecentFiles SQLite database(s).
+
+    Checks optional env override ``WAI_CSP_RECENT_DB`` first (for automated
+    tests), then standard Windows ``%APPDATA%\\CELSYSUserData\\CELSYS\\...``
+    and legacy/locale paths.  Never creates or modifies any directory or file.
+    """
+    candidates: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(p: Path) -> None:
+        try:
+            if p.is_file():
+                key = str(p.resolve()).casefold()
+                if key not in seen:
+                    seen.add(key)
+                    candidates.append(p.resolve())
+        except OSError:
+            pass
+
+    env_override = os.environ.get("WAI_CSP_RECENT_DB", "").strip()
+    if env_override:
+        for part in env_override.split(os.pathsep):
+            if part.strip():
+                _add(Path(part.strip()))
+        return candidates
+
+    roots: list[Path] = []
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        ap = Path(appdata)
+        roots.append(ap / "CELSYSUserData" / "CELSYS")
+        roots.append(ap / "CELSYS")
+    userprofile = os.environ.get("USERPROFILE", "").strip()
+    if userprofile:
+        up = Path(userprofile)
+        roots.append(up / "Documents" / "CELSYS")
+        roots.append(up / "AppData" / "Roaming" / "CELSYSUserData" / "CELSYS")
+
+    for r in roots:
+        if not r.is_dir():
+            continue
+        try:
+            for ver_dir in r.glob("CLIPStudioPaint*"):
+                if not ver_dir.is_dir():
+                    continue
+                for sub in ("RecentFiles/recentfiles", "RecentFiles/recentfiles.sqlite", "recentfiles"):
+                    _add(ver_dir / sub)
+        except OSError:
+            continue
+
+    candidates.sort(key=lambda p: (p.stat().st_mtime_ns if p.is_file() else 0), reverse=True)
+    return candidates
+
+
+def _read_csp_recent_db_readonly(db_path: Path) -> list[str]:
+    """Strictly read-only query of CSP's recentfilescanvas table.
+
+    Uses ``mode=ro&immutable=1`` first so SQLite never writes WAL/SHM files or
+    takes write locks even while CSP is running.  Returns existing ``.clip``
+    file paths in recency order.
+    """
+    if sqlite3 is None or not db_path.is_file():
+        return []
+
+    def _query(conn: Any) -> list[str]:
+        cur = conn.cursor()
+        tables = [
+            row[0]
+            for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            if isinstance(row[0], str)
+        ]
+        target_table = None
+        for tname in tables:
+            if tname.lower() == "recentfilescanvas":
+                target_table = tname
+                break
+        if target_table is None:
+            for tname in tables:
+                if "recentfiles" in tname.lower():
+                    target_table = tname
+                    break
+        if target_table is None:
+            return []
+
+        cols_info = cur.execute(f'PRAGMA table_info("{target_table}")').fetchall()
+        fp_cols: list[tuple[int, str]] = []
+        has_pw_id = False
+        for col in cols_info:
+            cname = str(col[1])
+            if cname.lower() == "_pw_id":
+                has_pw_id = True
+            m = _FILEPATH_COL_RE.search(cname)
+            if m:
+                fp_cols.append((int(m.group(1)), cname))
+        if not fp_cols:
+            return []
+        fp_cols.sort(key=lambda item: item[0])
+        col_sql = ", ".join(f'"{c}"' for _, c in fp_cols)
+        order_sql = ' ORDER BY "_PW_ID" DESC' if has_pw_id else ""
+        rows = cur.execute(f'SELECT {col_sql} FROM "{target_table}"{order_sql}').fetchall()
+
+        found: list[str] = []
+        seen: set[str] = set()
+        for row in rows:
+            for val in row:
+                if not isinstance(val, str):
+                    continue
+                s = val.strip()
+                if not s or "\x00" in s or len(s) > 1024:
+                    continue
+                if not s.lower().endswith(".clip"):
+                    continue
+                try:
+                    fp = Path(s)
+                    if not fp.is_file():
+                        continue
+                    resolved = str(fp.resolve())
+                except OSError:
+                    continue
+                key = resolved.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    found.append(resolved)
+        return found
+
+    # immutable=1 is the ONLY open mode we allow for CSP's database.  The
+    # ordinary mode=ro may still create -wal/-shm sidecars for WAL databases.
+    # A transient read failure simply returns no entries for this poll; the
+    # next mtime/size change (or forced preflight refresh) will retry.
+    conn = None
+    try:
+        uri = f"{db_path.resolve().as_uri()}?mode=ro&immutable=1"
+        conn = sqlite3.connect(uri, uri=True, timeout=0.5)
+        return _query(conn)
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _resolve_log_export_dir(bridge_root: Path) -> Path:
+    """Return a visible, predictable folder for exported diagnostic logs."""
+    candidates = [
+        Path.home() / "Downloads" / "WaiGodspeedLogs",
+        bridge_root / "out" / "logs",
+    ]
+    for cand in candidates:
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            return cand.resolve()
+        except OSError:
+            continue
+    return (bridge_root / "out").resolve()
+
+
+def _reveal_file_in_explorer(target_path: Path) -> bool:
+    """Best-effort reveal of a file (or folder) in the OS file manager.
+
+    Never raises; returns True if the reveal command was launched cleanly.
+    """
+    try:
+        resolved = target_path.resolve()
+        if os.name == "nt":
+            if resolved.is_file():
+                # Windows Explorer parses /select,"<path>" verbatim.
+                subprocess.Popen(f'explorer.exe /select,"{resolved}"')
+                return True
+            folder = resolved if resolved.is_dir() else resolved.parent
+            if folder.is_dir():
+                os.startfile(str(folder))  # type: ignore[attr-defined]
+                return True
+            return False
+        if sys.platform == "darwin":
+            args = ["open", "-R", str(resolved)] if resolved.is_file() else ["open", str(resolved)]
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        opener = shutil.which("xdg-open")
+        if opener:
+            folder = resolved.parent if resolved.is_file() else resolved
+            subprocess.Popen([opener, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        return False
+    except Exception as exc:
+        _diag_log("reveal_error", f"{type(exc).__name__}: {exc}")
+        return False
 
 
 def _sorted_png_names(directory: Path) -> list[str]:
@@ -253,6 +474,10 @@ def _infer_reason_code(reason: str) -> str:
         return "clarity"
     if "启动加载" in r:
         return "startup"
+    if "临时副本" in r:
+        return "drop_copy"
+    if "拖入打开" in r:
+        return "drop_original"
     if "打开文件" in r:
         return "open"
     return "params"
@@ -266,6 +491,8 @@ class PreviewManager:
         self.adapters = adapters or ToolAdapters(self.bridge_root)
         self.cache_root = self.bridge_root / "out" / "preview-cache"
         self.cache_root.mkdir(parents=True, exist_ok=True)
+        self.drop_root = self.bridge_root / "out" / "preview-drops"
+        self.drop_root.mkdir(parents=True, exist_ok=True)
         self.recent_file = self.cache_root / "recent.json"
 
         self._lock = threading.RLock()
@@ -300,7 +527,16 @@ class PreviewManager:
         self.revision: int = 0
         self.last_reload_reason: str = ""
 
+        self.is_drop_copy: bool = False
+        self.display_clip_name: str = ""
+        self._last_exported_log: Path | None = None
+
         self._recent: list[str] = self._load_recent()
+        self._csp_recent: list[str] = []
+        self._csp_db_sig: tuple[tuple[str, int, int], ...] = ()
+        self._csp_db_count: int = 0
+        self._csp_last_checked: float = 0.0
+        self._refresh_csp_recent_locked(force=True)
         self._watcher_thread = threading.Thread(
             target=self._watch_loop, name="clip-file-watcher", daemon=True
         )
@@ -324,7 +560,13 @@ class PreviewManager:
         return []
 
     def _save_recent_locked(self, path_str: str) -> None:
-        items = [p for p in self._recent if p.lower() != path_str.lower()]
+        # Never persist ephemeral drop-imported copies into player recent history.
+        try:
+            if str(Path(path_str).resolve()).casefold().startswith(str(self.drop_root.resolve()).casefold()):
+                return
+        except OSError:
+            pass
+        items = [p for p in self._recent if p.casefold() != path_str.casefold()]
         items.insert(0, path_str)
         self._recent = items[:MAX_RECENT_FILES]
         try:
@@ -334,6 +576,196 @@ class PreviewManager:
             )
         except OSError:
             pass
+
+    def _refresh_csp_recent_locked(self, *, force: bool = False) -> None:
+        """Refresh read-only CSP recent files when DB mtime/size changes."""
+        now = time.monotonic()
+        if not force and (now - self._csp_last_checked) < CSP_SYNC_MIN_INTERVAL_S:
+            return
+        self._csp_last_checked = now
+        dbs = _discover_csp_recent_dbs()
+        self._csp_db_count = len(dbs)
+        sig_items: list[tuple[str, int, int]] = []
+        for db in dbs:
+            st = _safe_stat(db)
+            if st is not None:
+                sig_items.append((str(db).casefold(), st[0], st[1]))
+        sig = tuple(sig_items)
+        if not force and sig == self._csp_db_sig:
+            return
+        self._csp_db_sig = sig
+        merged: list[str] = []
+        seen: set[str] = set()
+        for db in dbs:
+            for item in _read_csp_recent_db_readonly(db):
+                k = item.casefold()
+                if k not in seen:
+                    seen.add(k)
+                    merged.append(item)
+        self._csp_recent = merged
+
+    def _merged_recent_items_locked(self) -> list[dict[str, str]]:
+        """Merge player-opened recent files (first) with live CSP recent files."""
+        csp_keys = {p.casefold() for p in self._csp_recent}
+        items: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        for p in self._recent:
+            k = p.casefold()
+            if k in seen:
+                continue
+            seen.add(k)
+            src = "both" if k in csp_keys else "player"
+            items.append({"path": p, "name": Path(p).name or p, "source": src})
+
+        for p in self._csp_recent:
+            k = p.casefold()
+            if k in seen:
+                continue
+            seen.add(k)
+            items.append({"path": p, "name": Path(p).name or p, "source": "csp"})
+
+        return items[:MAX_MERGED_RECENT]
+
+    def match_dropped_file(
+        self,
+        name: str,
+        size: int | None,
+        last_modified_ms: float | None = None,
+    ) -> dict[str, Any]:
+        """Try to match a browser-dropped File to an unambiguous original local path."""
+        base = Path(str(name or "").replace(chr(92), "/")).name.strip()
+        if not base or not base.lower().endswith(".clip"):
+            return {"matched": False, "path": "", "ambiguous": False}
+        try:
+            req_size = int(size) if size is not None else -1
+        except (TypeError, ValueError):
+            req_size = -1
+        if req_size < 0:
+            return {"matched": False, "path": "", "ambiguous": False}
+        try:
+            req_mtime_ms = float(last_modified_ms) if last_modified_ms is not None else None
+        except (TypeError, ValueError):
+            req_mtime_ms = None
+
+        with self._lock:
+            self._refresh_csp_recent_locked(force=True)
+            pool: list[str] = []
+            seen: set[str] = set()
+            drop_prefix = str(self.drop_root.resolve()).casefold()
+
+            def _add_cand(p_str: str) -> None:
+                if not p_str:
+                    return
+                k = p_str.casefold()
+                if k in seen or k.startswith(drop_prefix):
+                    return
+                seen.add(k)
+                pool.append(p_str)
+
+            if self.clip_path and not self.is_drop_copy:
+                _add_cand(str(self.clip_path))
+            for item in self._merged_recent_items_locked():
+                _add_cand(item["path"])
+
+        hits: list[tuple[float, str]] = []
+        target_name = base.casefold()
+        for p_str in pool:
+            fp = Path(p_str)
+            if fp.name.casefold() != target_name:
+                continue
+            st = _safe_stat(fp)
+            if st is None or st[1] != req_size:
+                continue
+            mtime_ms = st[0] / 1_000_000.0
+            diff_ms = abs(mtime_ms - req_mtime_ms) if req_mtime_ms is not None else 0.0
+            hits.append((diff_ms, str(fp.resolve())))
+
+        if not hits:
+            return {"matched": False, "path": "", "ambiguous": False}
+
+        if len(hits) == 1:
+            diff_ms, matched_path = hits[0]
+            if req_mtime_ms is None or diff_ms <= 5000.0:
+                _diag_log("drop_match", f"matched original file (name={base}, size={req_size}, diff_ms={int(diff_ms)})")
+                return {"matched": True, "path": matched_path, "ambiguous": False}
+            return {"matched": False, "path": "", "ambiguous": False}
+
+        # Multiple candidates share basename & size: require a unique close mtime match
+        hits.sort(key=lambda item: item[0])
+        close_hits = [h for h in hits if h[0] <= 2500.0]
+        if len(close_hits) == 1:
+            diff_ms, matched_path = close_hits[0]
+            _diag_log("drop_match", f"disambiguated original file (name={base}, size={req_size}, diff_ms={int(diff_ms)})")
+            return {"matched": True, "path": matched_path, "ambiguous": False}
+        _diag_log("drop_match", f"ambiguous match for name={base} size={req_size} candidates={len(hits)}")
+        return {"matched": False, "path": "", "ambiguous": True}
+
+    def prune_drop_copies(self, keep_path: Path | None = None) -> None:
+        """Conservatively clean old temporary drop copies under out/preview-drops/."""
+        try:
+            keep_key = str(keep_path.resolve()).casefold() if keep_path else ""
+            active_key = str(self.clip_path.resolve()).casefold() if (self.clip_path and self.is_drop_copy) else ""
+            files = [
+                f
+                for f in self.drop_root.glob("*.clip")
+                if f.is_file() and str(f.resolve()).casefold() not in (keep_key, active_key)
+            ]
+            files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in files[MAX_DROP_COPIES - 1 :]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def export_diagnostic_log(self, client_info: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Write diagnostic report to a visible folder and reveal it in Explorer."""
+        ts_name = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        report_txt = self.build_diagnostic_report(client_info=client_info)
+        candidates = [Path.home() / "Downloads" / "WaiGodspeedLogs", self.bridge_root / "out" / "logs"]
+        dest: Path | None = None
+        last_error: OSError | None = None
+        for export_dir in candidates:
+            try:
+                export_dir.mkdir(parents=True, exist_ok=True)
+                candidate = export_dir / f"wai-preview-log-{ts_name}.txt"
+                suffix = 1
+                while candidate.exists():
+                    candidate = export_dir / f"wai-preview-log-{ts_name}-{suffix:02d}.txt"
+                    suffix += 1
+                candidate.write_text(report_txt, encoding="utf-8")
+                dest = candidate.resolve()
+                break
+            except OSError as exc:
+                last_error = exc
+                continue
+        if dest is None:
+            raise OSError(f"无法写入诊断日志：{last_error}")
+        with self._lock:
+            self._last_exported_log = dest
+        revealed = _reveal_file_in_explorer(dest)
+        _diag_log("export_log_saved", f"saved={dest.name} revealed={revealed}")
+        return {
+            "path": str(dest),
+            "dir": str(dest.parent),
+            "filename": dest.name,
+            "revealed": revealed,
+        }
+
+    def open_log_folder(self) -> dict[str, Any]:
+        """Re-open the last exported log location (or default log folder) in Explorer."""
+        with self._lock:
+            target = self._last_exported_log
+        if target is None or not target.exists():
+            target = _resolve_log_export_dir(self.bridge_root)
+        revealed = _reveal_file_in_explorer(target)
+        return {
+            "path": str(target),
+            "dir": str(target.parent if target.is_file() else target),
+            "revealed": revealed,
+        }
 
     def _cancel_active_proc_locked(self) -> None:
         procs = list(self._active_procs)
@@ -407,6 +839,8 @@ class PreviewManager:
         clarity: str | None = None,
         force: bool = False,
         reason: str = "打开文件",
+        is_drop_copy: bool = False,
+        display_name: str = "",
     ) -> dict[str, Any]:
         req_clarity = normalize_clarity(clarity) if clarity is not None else None
         cleaned = path_str.strip().strip('"').strip("'")
@@ -465,8 +899,11 @@ class PreviewManager:
             self.to_frame = req_to
             if req_clarity is not None:
                 self.clarity = req_clarity
+            self.is_drop_copy = bool(is_drop_copy)
+            self.display_clip_name = display_name.strip() if display_name else self.clip_path.name
             self.last_reload_reason = reason
-            self._save_recent_locked(str(self.clip_path))
+            if not self.is_drop_copy:
+                self._save_recent_locked(str(self.clip_path))
             self._start_render_locked(force=force)
             return self.get_status()
 
@@ -529,6 +966,8 @@ class PreviewManager:
                 clarity=cur_clarity,
                 force=force,
                 reason=reason,
+                is_drop_copy=self.is_drop_copy,
+                display_name=self.display_clip_name,
             )
 
         with self._lock:
@@ -826,6 +1265,8 @@ class PreviewManager:
                 except OSError:
                     rendered_count = 0
 
+            self._refresh_csp_recent_locked()
+            merged_items = self._merged_recent_items_locked()
             tl = self._get_selected_timeline_locked()
             return {
                 "status": self.status,
@@ -833,8 +1274,9 @@ class PreviewManager:
                 "revision": self.revision,
                 "reload_reason": self.last_reload_reason,
                 "reload_reason_code": _infer_reason_code(self.last_reload_reason),
-                "clip_path": str(self.clip_path) if self.clip_path else "",
-                "clip_name": self.clip_path.name if self.clip_path else "",
+                "clip_path": "" if self.is_drop_copy else (str(self.clip_path) if self.clip_path else ""),
+                "clip_name": (self.display_clip_name or self.clip_path.name) if self.clip_path else "",
+                "is_drop_copy": self.is_drop_copy,
                 "canvas": self.canvas,
                 "timelines": self.timelines,
                 "selected_timeline": tl,
@@ -853,7 +1295,9 @@ class PreviewManager:
                 "total_frames": self.total_frames,
                 "frames": self.frame_files if self.status == "ready" else [],
                 "render_elapsed_ms": self.render_elapsed_ms,
-                "recent": list(self._recent),
+                "recent": [item["path"] for item in merged_items],
+                "recent_items": merged_items,
+                "csp_recent_count": len(self._csp_recent),
             }
 
     def resolve_frame_path(self, cache_key: str, filename: str) -> Path | None:
@@ -914,6 +1358,8 @@ class PreviewManager:
             f"Clarity       : mode={st.get('clarity')}, scale={st.get('render_scale')}, capped={st.get('clarity_capped')}",
             f"Last Render ms: {st.get('render_elapsed_ms')}",
             f"Reload Reason : {st.get('reload_reason_code')} ({st.get('reload_reason')})",
+            f"Drop Copy     : {st.get('is_drop_copy')}",
+            f"Recent Counts : own={len(self._recent)}, csp={len(self._csp_recent)}, csp_dbs={self._csp_db_count}",
         ]
 
         if cinfo:
@@ -1349,6 +1795,64 @@ def make_handler(
             parsed = urlparse(self.path)
             path = parsed.path
 
+            # Streaming raw binary upload for dropped .clip files (no JSON parse, bounded chunks)
+            if path == "/api/open-dropped":
+                try:
+                    qs = parse_qs(parsed.query)
+                    raw_name = self.headers.get("X-Clip-Filename") or (qs.get("name", [""])[0])
+                    raw_name = unquote(raw_name)
+                    safe_name = _sanitize_drop_filename(raw_name)
+                    length_hdr = self.headers.get("Content-Length")
+                    if length_hdr is None:
+                        self._send_json({"ok": False, "error": "缺少文件大小信息（Content-Length）"}, HTTPStatus.BAD_REQUEST)
+                        return
+                    content_len = int(length_hdr)
+                    if content_len <= 0:
+                        self._send_json({"ok": False, "error": "拖入的 .clip 文件为空"}, HTTPStatus.OK)
+                        return
+                    if content_len > MAX_DROP_UPLOAD_BYTES:
+                        self._send_json({"ok": False, "error": "拖入的 .clip 文件超过大小上限（1 GB），请直接通过路径或「打开 .clip」打开原文件"}, HTTPStatus.OK)
+                        return
+
+                    dest = manager.drop_root / f"{uuid.uuid4().hex[:10]}_{safe_name}"
+                    remaining = content_len
+                    chunk_size = 256 * 1024
+                    try:
+                        with open(dest, "wb") as out_f:
+                            while remaining > 0:
+                                chunk = self.rfile.read(min(chunk_size, remaining))
+                                if not chunk:
+                                    break
+                                out_f.write(chunk)
+                                remaining -= len(chunk)
+                        if remaining != 0:
+                            dest.unlink(missing_ok=True)
+                            self._send_json({"ok": False, "error": "拖入文件传输不完整，请重试"}, HTTPStatus.OK)
+                            return
+                        st = manager.open_clip(
+                            str(dest),
+                            reason="拖入打开（临时副本）",
+                            is_drop_copy=True,
+                            display_name=safe_name,
+                        )
+                        manager.prune_drop_copies(keep_path=dest)
+                        _diag_log("drop_copy", f"imported local copy name={safe_name} bytes={content_len}")
+                        self._send_json({"ok": True, "imported_copy": True, **st})
+                        return
+                    except Exception:
+                        try:
+                            dest.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise
+                except (ValueError, FileNotFoundError, OSError, CspaeError) as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.OK)
+                    return
+                except Exception as exc:
+                    _diag_log("http_error", f"POST /api/open-dropped -> {type(exc).__name__}: {exc}")
+                    self._send_json({"ok": False, "error": f"服务异常：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+
             try:
                 body = self._read_json_body()
             except Exception as exc:
@@ -1386,9 +1890,18 @@ def make_handler(
                         from_frame=body.get("from_frame"),
                         to_frame=body.get("to_frame"),
                         clarity=body.get("clarity"),
-                        reason="打开文件",
+                        reason=str(body.get("reason") or "打开文件"),
                     )
                     self._send_json({"ok": True, **st})
+                    return
+
+                if path == "/api/match-dropped":
+                    res = manager.match_dropped_file(
+                        str(body.get("name") or ""),
+                        body.get("size"),
+                        body.get("last_modified_ms"),
+                    )
+                    self._send_json({"ok": True, **res})
                     return
 
                 if path == "/api/render":
@@ -1414,15 +1927,13 @@ def make_handler(
 
                 if path == "/api/export-log":
                     _diag_log("export_log", f"user exported diagnostic log (lang={body.get('lang', '')})")
-                    report = manager.build_diagnostic_report(client_info=body).encode("utf-8")
-                    ts_name = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-                    self.send_response(HTTPStatus.OK)
-                    self.send_header("Content-Type", "text/plain; charset=utf-8")
-                    self.send_header("Content-Disposition", f'attachment; filename="wai-preview-log-{ts_name}.txt"')
-                    self.send_header("Content-Length", str(len(report)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.wfile.write(report)
+                    info = manager.export_diagnostic_log(client_info=body)
+                    self._send_json({"ok": True, **info})
+                    return
+
+                if path == "/api/open-log-folder":
+                    info = manager.open_log_folder()
+                    self._send_json({"ok": True, **info})
                     return
 
                 if path == "/api/watch":

@@ -23,6 +23,8 @@
 - **快速低画质代理**：按输出档位读取降采样纹理；支持跨帧纹理缓存、重复 FrameState 去重。
 - **多档真实清晰度**：默认「自动流畅」保持最快；可切「清晰 (2×)」或「高清」让后端真正以更高分辨率渲染。不同档位缓存隔离，切换时取消旧渲染；超大画布（≥4096px）的「高清」自动封顶为 1/2、并发降至 2，避免误开原画导致内存溢出。实际档位/比例/输出尺寸显示在 HUD。
 - **四语言界面与教程**：**简体中文（默认）/ 日本語 / English / Français**；顶栏选择后写入 `localStorage` 记忆，首次始终默认中文。切换语言实时刷新界面、HUD、清晰度提示、教程与支持弹窗，不中断播放或渲染。
+- **拖入 `.clip` 直接预览**：把 `.clip` 从资源管理器拖进预览窗口即可；先按文件名、大小、修改时间匹配播放器/CSP 历史中的原路径，命中就直接打开原文件（保留 Ctrl+S 自动刷新、不复制大文件）；没命中时通过本机回环流式导入工具自有 `out/preview-drops/` 只读副本，1 GiB 上限、自动清理且不污染最近历史。非 `.clip` 或空文件会拒绝并提示。
+- **同步 CSP 最近打开**：只读 `%APPDATA%\CELSYSUserData\CELSYS\CLIPStudioPaint*\RecentFiles\recentfiles` SQLite 的 `recentfilescanvas`，不改数据库、不创建 WAL/SHM；按下拉「播放器最近打开 / CSP 最近打开」分组展示并去重，CSP 最近记录变化后自动刷新，不要求 CSP 正在运行。
 - **内置使用教程**：点击顶栏「? 使用教程」查看 7 步图文指南（不自动弹窗）；完整文档：[简体中文](docs/TUTORIAL.md) · [日本語](docs/TUTORIAL.ja.md) · [English](docs/TUTORIAL.en.md) · [Français](docs/TUTORIAL.fr.md)。
 - **保留动画正确性**：
   - 关键帧图层、文件夹关键帧变换、彩色图层；
@@ -36,7 +38,7 @@
 - **监听保存**：在 CSP 中 Ctrl+S 保存后自动重新读取并刷新。
 - **可选支持作者**：顶栏「♥ 支持作者」才会打开弹窗，含微信赞赏码、支付宝收款码、作者的 GitHub 主页与推荐工具「歪的魔幻轮盘」；不自动弹、不影响播放、不支持也不影响任何功能。
 - **便携包文件选择框修复**：Windows 原生 `GetOpenFileNameW` 通过临时独立子进程调用，不依赖官方嵌入式 Python 缺少的 tkinter；Win32 失败时回退 PowerShell 系统文件框，仍可直接粘贴路径。
-- **诊断日志**：顶栏「导出日志」按当前界面语言生成 `.txt`，含系统/Python/cspf/浏览器和最近渲染事件；只写运行时诊断，不含 `.clip` 画作或图层像素。日志含本机路径与文件名，分享前请自行检查。
+- **诊断日志与定位**：顶栏「导出日志」直接保存到 `Downloads\WaiGodspeedLogs\wai-preview-log-时间.txt`（不可写时回退工具 `out\logs\`），不重复触发浏览器下载；保存后自动在资源管理器打开所在文件夹并选中文件，Toast 显示完整保存路径并提供「打开日志位置」重试按钮。日志含系统/Python/cspf/浏览器和最近渲染事件，只写运行时诊断，不含 `.clip` 画作或图层像素；含本机路径与文件名，分享前请自行检查。
 
 ## 本机实测
 
@@ -119,8 +121,8 @@ cargo build --release -p cspf
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
-  -PortableZip "wai-high-speed-divine-words-v1.1.7-windows-x64-portable.zip" `
-  -OutputExe "wai-high-speed-divine-words-v1.1.7-windows-x64-setup.exe"
+  -PortableZip "wai-high-speed-divine-words-v1.1.8-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.8-windows-x64-setup.exe"
 ```
 
 构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。

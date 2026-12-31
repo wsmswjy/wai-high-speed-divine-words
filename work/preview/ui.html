@@ -161,16 +161,61 @@
     position: absolute;
     top: 10px;
     right: 12px;
-    padding: 6px 12px;
+    padding: 7px 12px;
     border-radius: 6px;
-    background: rgba(20, 24, 31, 0.92);
+    background: rgba(20, 24, 31, 0.94);
     border: 1px solid var(--border);
     color: var(--text);
     font-size: 12px;
+    line-height: 1.5;
     display: none;
-    max-width: 420px;
+    max-width: 520px;
+    word-break: break-all;
+    z-index: 40;
   }
   .toast.error { border-color: var(--red); color: #fecaca; }
+  .toast-action {
+    margin-left: 8px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--accent);
+    background: rgba(76, 141, 255, 0.18);
+    color: #b7d2ff;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .toast-action:hover { background: rgba(76, 141, 255, 0.32); }
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(10, 14, 22, 0.72);
+    backdrop-filter: blur(3px);
+    pointer-events: none;
+  }
+  .drop-overlay[hidden] { display: none; }
+  .drop-overlay-box {
+    padding: 28px 42px;
+    border: 2px dashed var(--accent);
+    border-radius: 16px;
+    background: rgba(23, 27, 36, 0.94);
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  }
+  .drop-overlay-box h3 {
+    font-size: 18px;
+    margin-bottom: 6px;
+    color: #dce8ff;
+  }
+  .drop-overlay-box p {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
   .progress-bar-wrap {
     position: absolute;
     left: 0; right: 0; bottom: 0;
@@ -454,7 +499,7 @@
       <button class="btn primary" id="btnPickCenter" data-i18n="btnPickCenter">选择 .clip 文件</button>
     </div>
     <div class="hud-badge" id="hudBadge"></div>
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast"><span id="toastMsg"></span><button class="toast-action" id="toastAction" type="button" hidden></button></div>
     <div class="progress-bar-wrap" id="progressWrap">
       <div class="progress-bar-fill" id="progressFill"></div>
     </div>
@@ -504,6 +549,14 @@
       </div>
     </div>
     <div class="hint" data-i18n="shortcutHint">快捷键：空格 播放/暂停 ｜ 鼠标左键拖动画面 ｜ 鼠标滚轮 缩放 ｜ 双击画面恢复100% ｜ ← → 逐帧 ｜ Home/End 首尾 ｜ 只读源文件</div>
+  </div>
+</div>
+
+<!-- Subtle whole-window drag-and-drop overlay for .clip files. -->
+<div class="drop-overlay" id="dropOverlay" hidden>
+  <div class="drop-overlay-box">
+    <h3 data-i18n="dropOverlayTitle">松开鼠标，立即预览 .clip 文件</h3>
+    <p data-i18n="dropOverlaySub">优先匹配原文件路径（支持 Ctrl+S 自动刷新）；只读不改源文件</p>
   </div>
 </div>
 
@@ -727,7 +780,25 @@
       btnExportLog: "导出日志",
       btnExportLogTitle: "导出本地诊断日志（不含 .clip 画作），方便发给作者排查问题",
       toastLogExported: "已导出诊断日志，可直接发给作者排查问题",
-      toastLogExportFailed: "导出日志失败："
+      toastLogExportFailed: "导出日志失败：",
+      toastLogSaved: "诊断日志已保存：{path}",
+      toastLogSavedNoReveal: "诊断日志已保存（未能自动打开文件夹）：{path}",
+      btnOpenLogFolder: "打开日志位置",
+      toastOpenLogFolderFailed: "无法自动打开文件夹，请手动前往：{path}",
+      dropOverlayTitle: "松开鼠标，立即预览 .clip 文件",
+      dropOverlaySub: "优先匹配原文件路径（支持 Ctrl+S 自动刷新）；只读不改源文件",
+      statusImporting: "正在导入拖入文件…",
+      dropOnlyClip: "仅支持拖入 .clip 文件",
+      dropMultiNotice: "一次仅支持打开 1 个 .clip 文件，已为您打开第一个",
+      dropCopyOpened: "已通过本地副本打开拖入文件（Ctrl+S 自动刷新仅对原路径生效）",
+      dropImportFailed: "拖入文件导入失败：",
+      reason_drop_original: "拖入打开（原路径）",
+      reason_drop_copy: "拖入打开（本地副本）",
+      recentGroupPlayer: "播放器最近打开",
+      recentGroupCsp: "CSP 最近打开",
+      errDropTooLarge: "拖入的 .clip 文件超过大小上限（1 GB），请直接通过路径或「打开 .clip」打开原文件",
+      errDropEmpty: "拖入的 .clip 文件为空",
+      errDropIncomplete: "拖入文件传输不完整，请重试"
     },
     "ja": {
       pageTitle: "歪的高速神言 · CSP 高速プレビューア",
@@ -859,7 +930,25 @@
       btnExportLog: "ログ出力",
       btnExportLogTitle: "ローカル診断ログを出力（.clip 作品データは含まれません）",
       toastLogExported: "診断ログを保存しました。作者への報告に添付できます",
-      toastLogExportFailed: "ログの出力に失敗しました："
+      toastLogExportFailed: "ログの出力に失敗しました：",
+      toastLogSaved: "診断ログを保存しました：{path}",
+      toastLogSavedNoReveal: "診断ログを保存しました（フォルダを自動で開けませんでした）：{path}",
+      btnOpenLogFolder: "保存先を開く",
+      toastOpenLogFolderFailed: "フォルダを自動で開けませんでした。手動で開いてください：{path}",
+      dropOverlayTitle: "ドロップして .clip をプレビュー",
+      dropOverlaySub: "元のファイルパスを優先照合（Ctrl+S 自動更新対応）・読み取り専用",
+      statusImporting: "ドロップしたファイルを読み込み中…",
+      dropOnlyClip: ".clip ファイルのみドロップできます",
+      dropMultiNotice: "一度に開ける .clip は 1 つだけです。最初のファイルを開きます",
+      dropCopyOpened: "ローカル一時コピーとして開きました（Ctrl+S 自動更新は元パスで開いた場合のみ有効）",
+      dropImportFailed: "ドロップファイルの読み込みに失敗しました：",
+      reason_drop_original: "ドロップで開きました（元パス）",
+      reason_drop_copy: "ドロップで開きました（ローカルコピー）",
+      recentGroupPlayer: "このアプリで開いた履歴",
+      recentGroupCsp: "CSP の最近使ったファイル",
+      errDropTooLarge: "ドロップした .clip が上限（1 GB）を超えています。「.clip を開く」から直接開いてください",
+      errDropEmpty: "ドロップした .clip ファイルが空です",
+      errDropIncomplete: "ドロップファイルの転送が不完全です。もう一度お試しください"
     },
     "en": {
       pageTitle: "Wai High-Speed Divine Words · CSP Live Previewer",
@@ -991,7 +1080,25 @@
       btnExportLog: "Export Log",
       btnExportLogTitle: "Export local diagnostic log (no .clip artwork included) for troubleshooting",
       toastLogExported: "Diagnostic log exported—you can send this file for troubleshooting",
-      toastLogExportFailed: "Failed to export log: "
+      toastLogExportFailed: "Failed to export log: ",
+      toastLogSaved: "Diagnostic log saved: {path}",
+      toastLogSavedNoReveal: "Diagnostic log saved (could not open folder automatically): {path}",
+      btnOpenLogFolder: "Open Log Folder",
+      toastOpenLogFolderFailed: "Could not open folder automatically. Please check: {path}",
+      dropOverlayTitle: "Drop .clip to preview",
+      dropOverlaySub: "Matches original file path first for live Ctrl+S watch · Read-only",
+      statusImporting: "Importing dropped file…",
+      dropOnlyClip: "Only .clip files can be dropped",
+      dropMultiNotice: "Only one .clip file can be opened at a time; opening the first one",
+      dropCopyOpened: "Opened as a local imported copy (Ctrl+S auto-watch applies to original-path opens)",
+      dropImportFailed: "Failed to import dropped file: ",
+      reason_drop_original: "Opened via drop (original path)",
+      reason_drop_copy: "Opened via drop (local copy)",
+      recentGroupPlayer: "Player Recent",
+      recentGroupCsp: "CSP Recent",
+      errDropTooLarge: "Dropped .clip exceeds the 1 GB limit—please open the original file via Open .clip",
+      errDropEmpty: "The dropped .clip file is empty",
+      errDropIncomplete: "Dropped file transfer was incomplete, please try again"
     },
     "fr": {
       pageTitle: "Wai High-Speed Divine Words · Visionneuse CSP rapide",
@@ -1123,7 +1230,25 @@
       btnExportLog: "Exporter le journal",
       btnExportLogTitle: "Exporter un journal de diagnostic local (sans aucune image .clip)",
       toastLogExported: "Journal de diagnostic exporté — vous pouvez l'envoyer pour aide",
-      toastLogExportFailed: "Échec de l'exportation du journal : "
+      toastLogExportFailed: "Échec de l'exportation du journal : ",
+      toastLogSaved: "Journal de diagnostic enregistré : {path}",
+      toastLogSavedNoReveal: "Journal enregistré (impossible d'ouvrir le dossier automatiquement) : {path}",
+      btnOpenLogFolder: "Ouvrir le dossier",
+      toastOpenLogFolderFailed: "Impossible d'ouvrir le dossier automatiquement : {path}",
+      dropOverlayTitle: "Déposez un fichier .clip pour prévisualiser",
+      dropOverlaySub: "Recherche d'abord le fichier d'origine (suivi Ctrl+S) · Lecture seule",
+      statusImporting: "Importation du fichier déposé…",
+      dropOnlyClip: "Seuls les fichiers .clip peuvent être déposés",
+      dropMultiNotice: "Un seul fichier .clip à la fois : ouverture du premier fichier",
+      dropCopyOpened: "Ouvert via une copie locale (le suivi Ctrl+S s'applique uniquement au fichier d'origine)",
+      dropImportFailed: "Échec de l'importation du fichier déposé : ",
+      reason_drop_original: "Ouvert par glisser-déposer (origine)",
+      reason_drop_copy: "Ouvert par glisser-déposer (copie locale)",
+      recentGroupPlayer: "Historique du lecteur",
+      recentGroupCsp: "Récents CSP",
+      errDropTooLarge: "Le fichier .clip dépasse la limite de 1 Go : ouvrez-le via « Ouvrir .clip »",
+      errDropEmpty: "Le fichier .clip déposé est vide",
+      errDropIncomplete: "Transfert du fichier incomplet, veuillez réessayer"
     }
   };
 
@@ -1196,6 +1321,10 @@
     if (msg.startsWith("自动刷新失败：")) return t("errAutoWatchFailed") + msg.slice("自动刷新失败：".length);
     if (msg.startsWith("cspf 渲染失败")) return t("errCspfFailed") + msg.slice("cspf 渲染失败".length);
     if (msg.startsWith("cspf 仅生成")) return t("errCspfPartial") + msg.slice("cspf 仅生成".length);
+    if (msg.includes("仅支持拖入 .clip 文件")) return t("dropOnlyClip");
+    if (msg.includes("超过大小上限")) return t("errDropTooLarge");
+    if (msg.includes("拖入的 .clip 文件为空")) return t("errDropEmpty");
+    if (msg.includes("传输不完整")) return t("errDropIncomplete");
     if (msg.startsWith("服务异常：")) return t("errServerError") + msg.slice("服务异常：".length);
     return msg;
   }
@@ -1234,6 +1363,9 @@
     isPolling: false,
     lastShownError: "",
     clientLogs: [],
+    lastRecentItems: [],
+    lastRecentList: [],
+    lastRecentSig: "",
   };
 
   function pushClientLog(level, msg) {
@@ -1290,14 +1422,29 @@
   }
 
   let toastTimer = null;
-  function showToast(msg, isError = false) {
+  let toastActionHandler = null;
+  $("toastAction").addEventListener("click", () => {
+    if (typeof toastActionHandler === "function") toastActionHandler();
+  });
+  function showToast(msg, isError = false, opts = null) {
     if (isError) pushClientLog("ui_error", msg);
     const el = $("toast");
-    el.textContent = msg;
+    const msgEl = $("toastMsg");
+    const actEl = $("toastAction");
+    msgEl.textContent = msg;
     el.className = "toast" + (isError ? " error" : "");
+    if (opts && opts.actionLabel && typeof opts.onAction === "function") {
+      actEl.textContent = opts.actionLabel;
+      actEl.hidden = false;
+      toastActionHandler = opts.onAction;
+    } else {
+      actEl.hidden = true;
+      toastActionHandler = null;
+    }
     el.style.display = "block";
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.style.display = "none"; }, isError ? 6000 : 3200);
+    const duration = (opts && opts.durationMs) ? opts.durationMs : (isError ? 6500 : 3200);
+    toastTimer = setTimeout(() => { el.style.display = "none"; }, duration);
   }
 
   function renderStatusPill() {
@@ -1359,8 +1506,8 @@
       el.alt = t(el.getAttribute("data-i18n-alt"));
     });
 
-    const recentFirst = $("recentSelect") && $("recentSelect").querySelector('option[value=""]');
-    if (recentFirst) recentFirst.textContent = t("recentDefault");
+    state.lastRecentSig = "";
+    syncRecentDropdown(state.lastRecentList, state.lastRecentItems);
 
     syncDynamicControlsText();
   }
@@ -1543,21 +1690,57 @@
   }
   requestAnimationFrame(rafLoop);
 
-  function syncRecentDropdown(recent) {
+  function syncRecentDropdown(recent, recentItems) {
     const sel = $("recentSelect");
+    if (!sel) return;
+    const rawList = Array.isArray(recent) ? recent : [];
+    const items = (Array.isArray(recentItems) && recentItems.length)
+      ? recentItems
+      : rawList.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() || p, source: "player" }));
+
+    state.lastRecentList = rawList;
+    state.lastRecentItems = items;
+    const sig = `${state.lang}|` + items.map((it) => `${it.source}:${it.path}`).join("\n");
+    if (sig === state.lastRecentSig) return;
+    state.lastRecentSig = sig;
+
     const curVal = sel.value;
     sel.innerHTML = "";
     const defOpt = document.createElement("option");
     defOpt.value = "";
     defOpt.textContent = t("recentDefault");
     sel.appendChild(defOpt);
-    for (const p of (recent || [])) {
-      const opt = document.createElement("option");
-      opt.value = p;
-      const name = p.split(/[\\/]/).pop() || p;
-      opt.textContent = name;
-      opt.title = p;
-      sel.appendChild(opt);
+
+    const playerItems = items.filter((it) => it.source !== "csp");
+    const cspItems = items.filter((it) => it.source === "csp");
+
+    const appendOpts = (parent, list, cspPrefix) => {
+      for (const it of list) {
+        const opt = document.createElement("option");
+        opt.value = it.path;
+        opt.textContent = cspPrefix ? `[CSP] ${it.name}` : it.name;
+        opt.title = it.path;
+        parent.appendChild(opt);
+      }
+    };
+
+    if (playerItems.length && cspItems.length) {
+      const gPlayer = document.createElement("optgroup");
+      gPlayer.label = t("recentGroupPlayer");
+      appendOpts(gPlayer, playerItems, false);
+      sel.appendChild(gPlayer);
+
+      const gCsp = document.createElement("optgroup");
+      gCsp.label = t("recentGroupCsp");
+      appendOpts(gCsp, cspItems, false);
+      sel.appendChild(gCsp);
+    } else if (cspItems.length) {
+      const gCsp = document.createElement("optgroup");
+      gCsp.label = t("recentGroupCsp");
+      appendOpts(gCsp, cspItems, false);
+      sel.appendChild(gCsp);
+    } else {
+      appendOpts(sel, playerItems, false);
     }
     sel.value = curVal;
   }
@@ -1581,11 +1764,15 @@
 
   function applyServerState(data) {
     if (!data) return;
-    syncRecentDropdown(data.recent);
+    syncRecentDropdown(data.recent, data.recent_items);
     syncTimelineDropdown(data.timelines, data.selected_timeline);
 
-    if (data.clip_path && $("pathInput").value !== data.clip_path && document.activeElement !== $("pathInput")) {
-      $("pathInput").value = data.clip_path;
+    if (document.activeElement !== $("pathInput")) {
+      if (data.clip_path && $("pathInput").value !== data.clip_path) {
+        $("pathInput").value = data.clip_path;
+      } else if (data.is_drop_copy && $("pathInput").value) {
+        $("pathInput").value = "";
+      }
     }
     state.clipName = data.clip_name || "";
     state.camera = Boolean(data.camera);
@@ -1753,7 +1940,11 @@
   });
 
   $("recentSelect").addEventListener("change", (e) => {
-    if (e.target.value) apiPost("/api/open", { path: e.target.value });
+    const val = e.target.value;
+    if (val) {
+      apiPost("/api/open", { path: val });
+      e.target.value = "";
+    }
   });
 
   $("timelineSelect").addEventListener("change", (e) => {
@@ -1808,6 +1999,22 @@
     applyLanguage(e.target.value, true);
   });
 
+  async function retryOpenLogFolder(fallbackPath) {
+    try {
+      const resp = await fetch("/api/open-log-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await resp.json();
+      if (!data.ok || !data.revealed) {
+        showToast(t("toastOpenLogFolderFailed", { path: (data && data.path) || fallbackPath || "" }), true, { durationMs: 8000 });
+      }
+    } catch (_) {
+      showToast(t("toastOpenLogFolderFailed", { path: fallbackPath || "" }), true, { durationMs: 8000 });
+    }
+  }
+
   $("btnExportLog").addEventListener("click", async () => {
     const btn = $("btnExportLog");
     btn.disabled = true;
@@ -1822,26 +2029,140 @@
           client_logs: state.clientLogs,
         }),
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const textLog = await resp.text();
-      const cd = resp.headers.get("Content-Disposition") || "";
-      const m = cd.match(/filename="([^"]+)"/);
-      const fname = m ? m[1] : `wai-preview-log-${Date.now()}.txt`;
-      const blob = new Blob([textLog], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fname;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast(t("toastLogExported"));
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error((data && data.error) || `HTTP ${resp.status}`);
+      }
+      const savedPath = data.path || "";
+      const msgKey = data.revealed ? "toastLogSaved" : "toastLogSavedNoReveal";
+      showToast(t(msgKey, { path: savedPath }), false, {
+        durationMs: 10000,
+        actionLabel: t("btnOpenLogFolder"),
+        onAction: () => retryOpenLogFolder(savedPath),
+      });
     } catch (err) {
-      showToast(t("toastLogExportFailed") + (err && err.message ? err.message : String(err)), true);
+      showToast(t("toastLogExportFailed") + (err && err.message ? err.message : String(err)), true, { durationMs: 7000 });
     } finally {
       btn.disabled = false;
     }
+  });
+
+  // Whole-window drag-and-drop for .clip files (prefers original path via preflight match,
+  // falls back to streaming local copy under out/preview-drops/).
+  const dropOverlay = $("dropOverlay");
+  let dragDepth = 0;
+  let droppingFile = false;
+
+  function isFileDrag(e) {
+    const dt = e.dataTransfer;
+    if (!dt || !dt.types) return false;
+    return Array.from(dt.types).includes("Files");
+  }
+
+  function hideDropOverlay() {
+    dragDepth = 0;
+    if (dropOverlay) dropOverlay.hidden = true;
+  }
+
+  async function handleDroppedClip(file) {
+    if (droppingFile || pickingFile) return;
+    droppingFile = true;
+    $("btnPick").disabled = true;
+    $("btnPickCenter").disabled = true;
+    setStatusKey("rendering", "statusImporting");
+    try {
+      // 1. Preflight match against player + CSP recent files for live Ctrl+S original path
+      let matchedPath = "";
+      try {
+        const mResp = await fetch("/api/match-dropped", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: file.name,
+            size: file.size,
+            last_modified_ms: file.lastModified,
+          }),
+        });
+        if (mResp.ok) {
+          const mData = await mResp.json();
+          if (mData && mData.ok && mData.matched && mData.path) {
+            matchedPath = mData.path;
+          }
+        }
+      } catch (_) {}
+
+      if (matchedPath) {
+        const openRes = await apiPost("/api/open", {
+          path: matchedPath,
+          reason: "拖入打开（原路径）",
+        });
+        if (!openRes || !openRes.ok) await pollStatus();
+        return;
+      }
+
+      // 2. Fallback: stream raw File bytes directly to localhost without reading into JS memory
+      const upResp = await fetch(`/api/open-dropped?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Clip-Filename": encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const upData = await upResp.json();
+      if (!upData.ok) {
+        showToast(localizeBackendError(upData.error || ""), true);
+        await pollStatus();
+      } else {
+        if (upData.status) applyServerState(upData);
+        showToast(t("dropCopyOpened"), false, { durationMs: 6500 });
+      }
+    } catch (err) {
+      showToast(t("dropImportFailed") + (err && err.message ? err.message : String(err)), true);
+      await pollStatus();
+    } finally {
+      droppingFile = false;
+      $("btnPick").disabled = false;
+      $("btnPickCenter").disabled = false;
+    }
+  }
+
+  window.addEventListener("dragenter", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    if (dropOverlay) dropOverlay.hidden = false;
+  });
+
+  window.addEventListener("dragover", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (dropOverlay) dropOverlay.hidden = false;
+  });
+
+  window.addEventListener("dragleave", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0 && dropOverlay) dropOverlay.hidden = true;
+  });
+
+  window.addEventListener("drop", (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    hideDropOverlay();
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    if (!files.length) return;
+    const clipFiles = files.filter((f) => f && typeof f.name === "string" && f.name.toLowerCase().endsWith(".clip"));
+    if (!clipFiles.length) {
+      showToast(t("dropOnlyClip"), true);
+      return;
+    }
+    if (files.length > 1) {
+      showToast(t("dropMultiNotice"), false, { durationMs: 4500 });
+    }
+    handleDroppedClip(clipFiles[0]);
   });
 
   $("claritySelect").addEventListener("change", async (e) => {
@@ -2005,6 +2326,7 @@
   window.addEventListener("blur", () => {
     view.panning = false;
     viewport.classList.remove("panning");
+    hideDropOverlay();
   });
 })();
 </script>
