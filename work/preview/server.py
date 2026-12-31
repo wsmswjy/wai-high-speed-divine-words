@@ -1584,10 +1584,15 @@ class DesktopLifecycle:
         with self._lock:
             if self.goodbye_at is not None and (now - self.goodbye_at) >= 2.2:
                 return True
-            if self.connected and (now - self.last_seen) >= 12.0:
-                return True
-            if not self.connected and (now - self.started_at) >= 60.0:
-                return True
+            # Heartbeat timeouts must NOT kill the backend while its window is
+            # still open.  Chrome throttles background timers to roughly once
+            # a minute when the app window is occluded/minimized, and a large
+            # frame-decode burst can also delay the JS event loop for >12 s.
+            # Either case used to orphan the live window with a dead server:
+            # polling and "Open .clip" then stopped responding.  Only the
+            # page's explicit beforeunload goodbye is proof that it closed.
+            # The periodic heartbeat still updates connected/last_seen for
+            # diagnostics; they are intentionally not an exit timer.
         return False
 
 

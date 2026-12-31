@@ -39,6 +39,7 @@
 - **可选支持作者**：顶栏「♥ 支持作者」才会打开弹窗，含微信赞赏码、支付宝收款码、作者的 GitHub 主页与推荐工具「歪的魔幻轮盘」；不自动弹、不影响播放、不支持也不影响任何功能。
 - **便携包文件选择框修复**：Windows 原生 `GetOpenFileNameW` 通过临时独立子进程调用，不依赖官方嵌入式 Python 缺少的 tkinter；Win32 失败时回退 PowerShell 系统文件框，仍可直接粘贴路径。
 - **诊断日志与定位**：顶栏「导出日志」直接保存到 `Downloads\WaiGodspeedLogs\wai-preview-log-时间.txt`（不可写时回退工具 `out\logs\`），不重复触发浏览器下载；保存后自动在资源管理器打开所在文件夹并选中文件，Toast 显示完整保存路径并提供「打开日志位置」重试按钮。日志含系统/Python/cspf/浏览器和最近渲染事件，只写运行时诊断，不含 `.clip` 画作或图层像素；含本机路径与文件名，分享前请自行检查。
+- **后台不会因窗口闲置/加载帧而误退出**：桌面窗口最小化、被 CSP 遮挡时 Chrome 会节流心跳定时器，加载大工程解码也可能延迟响应；只有窗口明确关闭才结束本地服务，不再出现窗口还开着但「打开 .clip」/拖入无响应的孤立页面。若后台真的被外部结束，点击或拖入会明确提示重新启动预览器，不再显示英文 `Failed to fetch`。
 
 ## 本机实测
 
@@ -121,8 +122,8 @@ cargo build --release -p cspf
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
-  -PortableZip "wai-high-speed-divine-words-v1.1.8-windows-x64-portable.zip" `
-  -OutputExe "wai-high-speed-divine-words-v1.1.8-windows-x64-setup.exe"
+  -PortableZip "wai-high-speed-divine-words-v1.1.9-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.9-windows-x64-setup.exe"
 ```
 
 构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。

@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$PortableZip,
 
-    [string]$OutputExe = "wai-high-speed-divine-words-v1.1.8-windows-x64-setup.exe",
+    [string]$OutputExe = "wai-high-speed-divine-words-v1.1.9-windows-x64-setup.exe",
     [switch]$SmokeTest
 )
 
