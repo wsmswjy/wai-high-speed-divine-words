@@ -120,6 +120,20 @@ def normalize_clarity(value: str | None) -> str:
     return mapped
 
 
+def _timeline_argument(timelines: list[dict[str, Any]], main_id: int) -> int:
+    """Translate a timeline's CSP main_id into cspf's 1-based ``--timeline`` ordinal.
+
+    CSP main IDs are arbitrary database IDs (e.g. 3 and 4 in a two-timeline
+    file), while `cspf frames --timeline N` selects the N-th timeline in the
+    animation's stored order.  Passing the main ID directly fails whenever
+    it is outside 1..len(timelines), which is common in multi-timeline files.
+    """
+    for index, timeline in enumerate(timelines):
+        if timeline.get("main_id") == main_id:
+            return index + 1
+    raise ValueError(f"未找到所选时间轴（main_id={main_id}）")
+
+
 def _auto_render_scale(canvas: dict[str, Any]) -> float | None:
     """Keep large canvases within a safe software-render budget on this machine.
 
@@ -583,7 +597,10 @@ class PreviewManager:
         self._prune_old_caches(key)
 
         clip_path = self.clip_path
-        tl_id = self.selected_timeline_id
+        # UI/API and cache keys use CSP's stable main_id, but the cspf CLI
+        # numbers timelines by position from 1.  Never pass the main_id as
+        # its ordinal: multi-timeline files commonly start at IDs 3, 4, ...
+        tl_id = _timeline_argument(self.timelines, self.selected_timeline_id)
         from_f = self.from_frame
         to_f = self.to_frame
         cam_flag = "yes" if self.camera_enabled else "no"

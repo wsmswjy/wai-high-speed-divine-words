@@ -30,6 +30,7 @@
   - 2D 摄影机、摄影机旋转与移动；
   - `EffectEdge` 描边等已支持的图层效果；
   - 摄影框白边处理（为源视口补齐被摄影机移动露出的边缘）。
+- **多时间轴与矢量层**：多时间轴工程的 CSP `main_id`（如 3、4）会正确映射为 cspf 的 1 起始顺序号；`--fast` 摄影框路径支持矢量图层，按画布尺寸绘制后放入视口，不再把矢量层误判为不支持。
 - **性能**：单进程描边代理缓存；桌面服务最多将帧区间分片交给 6 个渲染进程再按顺序合并。
 - **界面**：鼠标左键直接拖动画面即可平移（无需按空格，播放中也能拖动）；滚轮以鼠标位置为中心缩放；双击恢复 100%；空格播放/暂停（点过底部进度条后仍可直接按空格）；左右键逐帧；Home/End 首尾；帧号从 1 开始。关闭「循环」时播放到末帧自动暂停，再按播放会从第 1 帧重新开始。
 - **监听保存**：在 CSP 中 Ctrl+S 保存后自动重新读取并刷新。
@@ -116,8 +117,8 @@ cargo build --release -p cspf
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps1 `
-  -PortableZip "wai-high-speed-divine-words-v1.1.5-windows-x64-portable.zip" `
-  -OutputExe "wai-high-speed-divine-words-v1.1.5-windows-x64-setup.exe"
+  -PortableZip "wai-high-speed-divine-words-v1.1.6-windows-x64-portable.zip" `
+  -OutputExe "wai-high-speed-divine-words-v1.1.6-windows-x64-setup.exe"
 ```
 
 构建脚本会同时写出 `SHA256SUMS.txt`。详细说明见 [installer/INSTALLER_GUIDE.md](installer/INSTALLER_GUIDE.md)。

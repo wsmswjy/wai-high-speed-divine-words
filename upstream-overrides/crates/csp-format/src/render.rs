@@ -789,7 +789,7 @@ impl Renderer<'_> {
         if (self.view_x != 0 || self.view_y != 0)
             && matches!(
                 layer.kind,
-                LayerKind::Gradient | LayerKind::Correction | LayerKind::Text | LayerKind::ImageMaterial | LayerKind::Vector
+                LayerKind::Gradient | LayerKind::Correction | LayerKind::Text | LayerKind::ImageMaterial
             )
         {
             bail!("fast viewport rendering does not support {:?} layers; rerun without --fast", layer.kind);
